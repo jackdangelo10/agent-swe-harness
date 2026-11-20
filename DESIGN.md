@@ -273,6 +273,20 @@ ADR-0003 for why the advisory tier was added rather than forcing this into flag 
 judgment. A team shares what it learns by default; gitignore `docs/glossary/` to keep it
 private.
 
+### 4.8 Baseline (the ratchet)
+
+A repo adopting the harness rarely satisfies every block-tier rule (strict typing above
+all). Blocking every edit until the whole codebase conforms is a non-starter, so the harness
+carries a **baseline** at `.harness/baseline` (configurable, committed): a per-rule, per-file
+count of grandfathered hits, grouped by rule (`[typing]` then `src/legacy/entity.gd 4`).
+`swe-harness check` then, per rule and file: **not listed** → the full rule applies (so new
+files are clean from day one); **count == listed** → grandfathered; **count > listed** → a
+regression that fails; **count < listed** → the baseline is stale and fails at the rule's
+tier until `baseline update` lowers it. That last case is the ratchet: fixing hits forces
+the count down, and it can never climb back. Adoption is one command — `baseline update`
+freezes today's hits — after which strict rules are live for all new and edited code while
+the legacy debt is tracked and shrinking.
+
 ---
 
 ## 5. Configuration

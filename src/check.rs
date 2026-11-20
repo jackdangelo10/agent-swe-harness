@@ -5,6 +5,7 @@
 //! tiered report. Checks themselves are pure and tier-agnostic; this module owns tier
 //! resolution, justification, and the verdict.
 
+pub mod baseline;
 pub mod briefs;
 pub mod dir_file_count;
 pub mod duplication;
@@ -91,11 +92,17 @@ pub fn run(args: &CheckArgs) -> Result<bool> {
     Ok(report.blocking == 0)
 }
 
-/// Evaluate a gathered source tree against the rule set, returning the tiered report.
+/// Evaluate a gathered source tree, applying the ratchet baseline to the raw findings.
 ///
-/// Shared by `check` (which prints it) and `score` (which summarizes it), so the tree is
-/// walked only once per command.
+/// Shared by `check` (which prints it) and `score` (which summarizes it). The baseline
+/// grandfathers known hits in existing files; `evaluate_raw` is the un-grandfathered form
+/// that `baseline update` uses to recompute the counts.
 pub fn evaluate(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleSet) -> Report {
+    baseline::apply(evaluate_raw(walk, config, ruleset), config, ruleset)
+}
+
+/// Evaluate a gathered source tree against the rule set, returning the raw tiered report.
+pub fn evaluate_raw(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleSet) -> Report {
     let mut findings: Vec<Finding> = Vec::new();
     let mut allowed: usize = 0;
     let no_allows: HashSet<&str> = HashSet::new();

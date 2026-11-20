@@ -76,8 +76,14 @@ swe-harness registry list | check          # inspect/verify the concept registry
 swe-harness deps <crates|npm|pypi> <pkg>   # latest version from the registry
 swe-harness rules compile                  # regenerate CLAUDE.md / AGENTS.md
 swe-harness verify status                  # the verification gate's current reading
+swe-harness baseline update                # freeze today's rule hits (the adoption ratchet)
 swe-harness hook <post-edit|stop|session-start>   # the Claude Code hook handlers
 ```
+
+**Adopting on an existing repo:** run `swe-harness baseline update` once to grandfather the
+hits the codebase already has. Block-tier rules then apply fully to new and edited files
+while the legacy debt is tracked in `.harness/baseline` and can only shrink. See DESIGN.md
+§4.8.
 
 Justify a flag with a `harness:allow <rule_id> reason=...` comment in the file.
 

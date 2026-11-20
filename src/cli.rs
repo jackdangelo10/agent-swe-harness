@@ -39,6 +39,37 @@ pub enum Command {
     Hook(HookArgs),
     /// Drive the verification gate: fingerprint the change set and seal verdicts.
     Verify(VerifyArgs),
+    /// Manage the per-rule, per-file baseline of grandfathered hits (the ratchet).
+    Baseline(BaselineArgs),
+}
+
+/// Arguments for `swe-harness baseline`.
+#[derive(Debug, Args)]
+pub struct BaselineArgs {
+    /// The baseline subcommand to run.
+    #[command(subcommand)]
+    pub command: BaselineCommand,
+}
+
+/// Subcommands under `swe-harness baseline`.
+#[derive(Debug, Subcommand)]
+pub enum BaselineCommand {
+    /// Recompute the baseline counts from the current findings, keeping the header.
+    Update(BaselineUpdateArgs),
+}
+
+/// Arguments for `swe-harness baseline update`.
+#[derive(Debug, Args)]
+pub struct BaselineUpdateArgs {
+    /// Paths to scan when recomputing counts; defaults to the current directory.
+    #[arg(default_value = ".")]
+    pub paths: Vec<PathBuf>,
+    /// Path to the project config file.
+    #[arg(long, default_value = "harness.config.toml")]
+    pub config: PathBuf,
+    /// Path to the canonical rule set, used for effective tiers.
+    #[arg(long, default_value = "rules/rules.toml")]
+    pub rules: PathBuf,
 }
 
 /// Arguments for `swe-harness hook`.

@@ -29,6 +29,29 @@ pub struct HarnessConfig {
     /// Per-rule overrides, keyed by rule id.
     #[serde(default)]
     pub rules: BTreeMap<String, RuleSettings>,
+    /// The ratchet baseline of grandfathered rule hits.
+    #[serde(default)]
+    pub baseline: BaselineConfig,
+}
+
+/// Baseline settings: where the grandfathered-hit counts live.
+#[derive(Debug, Deserialize)]
+pub struct BaselineConfig {
+    /// The baseline file path, relative to the repo root.
+    #[serde(default = "default_baseline_path")]
+    pub path: String,
+}
+
+impl Default for BaselineConfig {
+    /// The default baseline location, `.harness/baseline`.
+    fn default() -> Self {
+        Self { path: default_baseline_path() }
+    }
+}
+
+/// The default baseline file path.
+fn default_baseline_path() -> String {
+    ".harness/baseline".to_string()
 }
 
 /// Workspace settings: the directory for transient output and whether it is enforced.

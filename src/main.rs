@@ -39,6 +39,7 @@ fn main() -> ExitCode {
         },
         Command::Hook(args) => commands::hook::run(&args),
         Command::Verify(args) => commands::verify::run(&args),
+        Command::Baseline(args) => commands::baseline::run(&args),
     };
     // Report any error, then choose the exit code from the outcome.
     match outcome {

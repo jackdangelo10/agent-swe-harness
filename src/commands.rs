@@ -4,6 +4,7 @@
 //! (`check`, `rules`, `source`, `config`, `lang`, `report`) stay at the crate root; this
 //! groups the command surface so the root does not sprawl.
 
+pub mod baseline;
 pub mod deps;
 pub mod hook;
 pub mod init;

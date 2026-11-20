@@ -17,6 +17,12 @@ languages = ["typescript", "python", "rust", "go", "gdscript"]
 dir = "ai_workspace"
 allow_transient_outside = false
 
+[baseline]
+# The ratchet: per-rule, per-file counts of grandfathered hits that may only shrink.
+# Committed. Run 'swe-harness baseline update' to freeze today's hits on adoption, and
+# again after a fix to lower a count. New and edited files are held to the full rule.
+path = ".harness/baseline"
+
 [glossary]
 # Human-facing knowledge memory, split by topic. Committed by default.
 dir = "docs/glossary"
