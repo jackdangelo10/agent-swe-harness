@@ -55,6 +55,44 @@ pub struct ProjectChecks {
     /// Path-scoped pattern rules, from `[[check.path_rule]]`.
     #[serde(default)]
     pub path_rule: Vec<PathRule>,
+    /// Folder-structure rules, from `[[check.structure]]`.
+    #[serde(default)]
+    pub structure: Vec<StructureRule>,
+    /// Escape-hatch project check scripts, from `[[check.script]]`.
+    #[serde(default)]
+    pub script: Vec<ScriptRule>,
+}
+
+/// A folder-structure rule: directories matching a glob must contain certain files.
+#[derive(Debug, Deserialize)]
+pub struct StructureRule {
+    /// A stable id for this rule.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// A glob matching the directories the rule applies to.
+    pub dir: String,
+    /// Globs each matching directory must contain at least one child file for.
+    #[serde(default)]
+    pub requires: Vec<String>,
+    /// The reason shown when a required file is missing.
+    #[serde(default)]
+    pub reason: String,
+    /// The tier of a violation: block or flag.
+    #[serde(default = "default_project_tier")]
+    pub tier: Tier,
+}
+
+/// An escape-hatch project check: a command whose `path:line: message` output becomes findings.
+#[derive(Debug, Deserialize)]
+pub struct ScriptRule {
+    /// A stable id for this script's findings.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The command to run (split on whitespace; executed directly, not via a shell).
+    pub run: String,
+    /// The tier of the findings the script reports.
+    #[serde(default = "default_project_tier")]
+    pub tier: Tier,
 }
 
 /// A banned pattern: flag a regex in the files it applies to, minus the exempt ones.

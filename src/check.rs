@@ -88,9 +88,63 @@ pub fn run(args: &CheckArgs) -> Result<bool> {
     let ruleset = RuleSet::load(&args.rules)?;
     // Gather the source once, evaluate it, and render the report.
     let walk = source::gather(&args.scan.paths, &config);
-    let report = evaluate(&walk, &config, &ruleset);
+    let mut report = evaluate(&walk, &config, &ruleset);
+    // Project check scripts run here, on `check`, not inside `evaluate`, so `score` does not
+    // execute them. Their findings are appended and the tallies recomputed.
+    report.findings.extend(project::script_check(&config));
+    report.blocking = report.findings.iter().filter(|finding| finding.blocking).count();
+    report.flagged = report.findings.iter().filter(|finding| finding.tier == "flag").count();
+    // Parity mode reports the script's hits the harness misses, instead of the gate.
+    if let Some(command) = &args.parity {
+        return parity(command, &report);
+    }
     report::print(&report, args.scan.format)?;
     Ok(report.blocking == 0)
+}
+
+/// Compare a replaced checker script's hits against the harness's, reporting the gaps.
+///
+/// Returns `Ok(true)` only when the harness covers every `path:line` the script reports, so a
+/// repo can confirm parity before retiring the script. The harness reporting more is expected.
+fn parity(command: &str, report: &Report) -> Result<bool> {
+    let script = script_hits(command);
+    // The harness's own hits as (path, line) pairs.
+    let harness: HashSet<(String, usize)> =
+        report.findings.iter().filter_map(|f| f.line.map(|line| (normalize_path(&f.path), line))).collect();
+    // The script's hits the harness does not also report are the gaps to close.
+    let mut gaps: Vec<(String, usize)> = script.iter().filter(|hit| !harness.contains(hit)).cloned().collect();
+    gaps.sort();
+    println!(
+        "parity: {} script hit(s), {} covered by the harness, {} gap(s)",
+        script.len(),
+        script.len() - gaps.len(),
+        gaps.len()
+    );
+    for (path, line) in &gaps {
+        println!("  GAP  {path}:{line} reported by the script but not the harness");
+    }
+    if gaps.is_empty() {
+        println!("the harness covers every script hit; the script can be retired");
+    }
+    Ok(gaps.is_empty())
+}
+
+/// Run a checker command and collect its `path:line` hits, reporting a spawn failure.
+fn script_hits(command: &str) -> HashSet<(String, usize)> {
+    match run_diagnostics(command) {
+        Ok(diagnostics) => {
+            diagnostics.into_iter().map(|(path, line, _message)| (normalize_path(&path), line)).collect()
+        }
+        Err(error) => {
+            eprintln!("swe-harness: parity {error}");
+            HashSet::new()
+        }
+    }
+}
+
+/// Normalize a path for comparison: strip a leading `./`, forward slashes.
+fn normalize_path(path: &str) -> String {
+    path.strip_prefix("./").unwrap_or(path).replace('\\', "/")
 }
 
 /// Evaluate a gathered source tree, applying the ratchet baseline to the raw findings.
@@ -136,11 +190,65 @@ pub fn evaluate_raw(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleS
         }
     }
 
+    // Whole-repo project checks that are not per-file: folder structure, and escape-hatch
+    // scripts whose output becomes findings. Kept out of the per-file (edit-time) path.
+    findings.extend(project::structure_check(&walk.dirs, config));
+
 
     // Tally the findings into the report.
     let blocking = findings.iter().filter(|finding| finding.blocking).count();
     let flagged = findings.iter().filter(|finding| finding.tier == "flag").count();
     Report { findings, blocking, flagged, allowed }
+}
+
+/// Parse a `path:line[:col]: message` diagnostic line into (path, line, message).
+///
+/// Shared by the external linter layer and project check scripts. Returns `None` for a line
+/// that does not look like a file diagnostic (no path-like token, or no line number).
+pub fn parse_location(line: &str) -> Option<(String, usize, String)> {
+    // Split into at most four segments: path, line, then column-or-message.
+    let mut parts = line.splitn(4, ':');
+    let path = parts.next()?.trim();
+    if path.is_empty() || !(path.contains('/') || path.contains('.')) {
+        return None;
+    }
+    let line_number: usize = parts.next()?.trim().parse().ok()?;
+    let third = parts.next()?;
+    let rest = parts.next();
+    // When the third segment is a column number, the message is the fourth segment.
+    let message = match (third.trim().parse::<usize>().ok(), rest) {
+        (Some(_column), Some(message)) => message.trim().to_string(),
+        _ => match rest {
+            Some(rest) => format!("{}:{}", third.trim(), rest.trim()),
+            None => third.trim().to_string(),
+        },
+    };
+    let message = if message.is_empty() { "diagnostic".to_string() } else { message };
+    Some((path.to_string(), line_number, message))
+}
+
+/// Run a command (split on whitespace, no shell) and parse its diagnostic lines.
+///
+/// Returns the `(path, line, message)` hits, or an error string when the command cannot be
+/// spawned. Shared by the project check scripts and parity mode.
+pub fn run_diagnostics(command: &str) -> Result<Vec<(String, usize, String)>, String> {
+    let mut parts = command.split_whitespace();
+    let program = parts.next().ok_or_else(|| "empty command".to_string())?;
+    let args: Vec<&str> = parts.collect();
+    let output = std::process::Command::new(program)
+        .args(&args)
+        .output()
+        .map_err(|error| format!("could not run {command:?}: {error}"))?;
+    // Collect diagnostics from both streams.
+    let mut diagnostics = Vec::new();
+    for stream in [&output.stdout, &output.stderr] {
+        for line in String::from_utf8_lossy(stream).lines() {
+            if let Some(hit) = parse_location(line) {
+                diagnostics.push(hit);
+            }
+        }
+    }
+    Ok(diagnostics)
 }
 
 /// Evaluate a single file against the per-file checks, returning its tiered report.
@@ -218,5 +326,44 @@ fn collect(
             line: raw.line,
             message: raw.message,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A finding fixture at a path and line.
+    fn finding(path: &str, line: usize) -> Finding {
+        Finding {
+            rule_id: "x".to_string(),
+            tier: "flag".to_string(),
+            blocking: false,
+            path: path.to_string(),
+            line: Some(line),
+            message: String::new(),
+        }
+    }
+
+    /// parse_location reads the column and bare-message forms and rejects non-diagnostics.
+    #[test]
+    fn parse_location_reads_diagnostic_forms() {
+        assert_eq!(
+            parse_location("src/a.rs:10:5: warning: unused"),
+            Some(("src/a.rs".to_string(), 10, "warning: unused".to_string()))
+        );
+        assert_eq!(parse_location("src/a.rs:3: bad"), Some(("src/a.rs".to_string(), 3, "bad".to_string())));
+        assert!(parse_location("Checking swe-harness v0.1.0").is_none());
+        assert!(parse_location("no colon at all").is_none());
+    }
+
+    /// parity passes when the harness covers every script hit, and fails on a gap.
+    #[test]
+    fn parity_passes_when_harness_covers_the_script() {
+        let report = Report { findings: vec![finding("src/a.rs", 3)], blocking: 0, flagged: 1, allowed: 0 };
+        // The script hit is covered: parity passes.
+        assert_eq!(parity("echo src/a.rs:3: bad", &report).unwrap(), true);
+        // A script hit the harness lacks is a gap: parity fails.
+        assert_eq!(parity("echo src/b.rs:9: bad", &report).unwrap(), false);
     }
 }

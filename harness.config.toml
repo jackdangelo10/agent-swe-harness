@@ -77,6 +77,25 @@ allow_transient_outside = false
 # # forbidden_in = ["src/release/**"]   # a match inside these is flagged
 # tier     = "block"
 
+# [[check.structure]]
+# Directories matching `dir` must contain a child file for each `requires` glob.
+# id       = "feature_readme"
+# dir      = "src/features/*"
+# requires = ["README.md", "*.gd"]
+# reason   = "every feature folder needs a README and a script"
+# tier     = "flag"
+
+# [[check.script]]
+# An escape hatch: run a project script and turn its `path:line: message` output into
+# findings. The command is run directly (no shell), from the repo root, on a full `check`.
+# id   = "naming_check"
+# run  = "python scripts/check_naming.py"
+# tier = "flag"
+#
+# Parity: `swe-harness check --parity "python scripts/check_naming.py"` runs the script and
+# reports the hits the harness does NOT also report, so you can confirm coverage before
+# retiring the script. It exits non-zero while any gap remains.
+
 [baseline]
 # The ratchet: per-rule, per-file counts of grandfathered hits that may only shrink.
 # Committed. Run 'swe-harness baseline update' to freeze today's hits on adoption, and

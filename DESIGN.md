@@ -320,10 +320,12 @@ Config also adapts the harness to a repo's own shape: **`[files]` `include`/`exc
 say which walked files count as code; **`[workspace]` `briefs`/`registry`** override those
 paths or disable either with `""`; **`[docs]` `append`** compiles Markdown verbatim into the
 generated docs so they carry project facts and replace a hand-written file; **`[[guard.rule]]`**
-is the PreToolUse command guard (§3.4); and **`[[check.ban]]`/`[[check.path_rule]]`** are
-project-defined checks — ban a regex (scoped by file globs, with exemptions), or require a
-pattern to live only inside / never inside given folders — so a repo expresses its own
-checker's rules in config, each with its own tier, without touching harness code.
+is the PreToolUse command guard (§3.4); and the **`[[check.*]]`** project checks let a repo
+express its own checker in config, each with its own tier: `ban` (a banned regex, scoped by
+globs with exemptions), `path_rule` (a pattern allowed only inside / never inside folders),
+`structure` (required files per folder), and `script` (an escape-hatch command whose
+`path:line` output becomes findings). `check --parity <cmd>` confirms the harness matches the
+script it replaces before you retire it.
 
 ---
 

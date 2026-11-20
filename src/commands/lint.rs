@@ -126,41 +126,20 @@ fn run_linter(linter: &Linter) -> Outcome {
     Outcome::Ran(findings)
 }
 
-/// Parse a `path:line[:col]: message` diagnostic line into a finding.
+/// Parse a `path:line[:col]: message` diagnostic line into a flag-tier finding for `tool`.
 ///
-/// Returns `None` for lines that do not match the shape, which are tool chatter.
+/// Returns `None` for lines that do not match the shape, which are tool chatter. The parsing
+/// is shared with the project check scripts via `check::parse_location`.
 fn parse_line(line: &str, tool: &str) -> Option<Finding> {
-    // Split into at most four segments: path, line, and then col-or-message.
-    let mut parts = line.splitn(4, ':');
-    let path = parts.next()?.trim();
-    let line_number: usize = parts.next()?.trim().parse().ok()?;
-    let third = parts.next()?;
-    let rest = parts.next();
-    // When the third segment is a column number, the message is the fourth segment.
-    let (message, _column) = match (third.trim().parse::<usize>().ok(), rest) {
-        (Some(col), Some(message)) => (message.trim().to_string(), Some(col)),
-        _ => (collect_message(third, rest), None),
-    };
-    // Ignore lines whose path does not look like a file.
-    if path.is_empty() || !path.contains('.') {
-        return None;
-    }
+    let (path, line_number, message) = crate::check::parse_location(line)?;
     Some(Finding {
         rule_id: tool.to_string(),
         tier: "flag".to_string(),
         blocking: false,
-        path: path.to_string(),
+        path,
         line: Some(line_number),
-        message: if message.is_empty() { "diagnostic".to_string() } else { message },
+        message,
     })
-}
-
-/// Rejoin the message when the third segment was not a column number.
-fn collect_message(third: &str, rest: Option<&str>) -> String {
-    match rest {
-        Some(rest) => format!("{}:{}", third.trim(), rest.trim()),
-        None => third.trim().to_string(),
-    }
 }
 
 #[cfg(test)]

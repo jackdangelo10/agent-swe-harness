@@ -167,6 +167,9 @@ pub struct CheckArgs {
     /// Path to the canonical rule set, used for effective tiers.
     #[arg(long, default_value = "rules/rules.toml")]
     pub rules: PathBuf,
+    /// Parity mode: run this command and report its hits that the harness does not.
+    #[arg(long)]
+    pub parity: Option<String>,
 }
 
 /// Arguments for `swe-harness score`.
