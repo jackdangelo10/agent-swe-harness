@@ -1,26 +1,30 @@
 //! Orchestration of the deterministic checks.
 //!
-//! Walks the input paths, runs each check, attaches the effective tier to every
-//! raw finding, and assembles a tiered report. Checks themselves are pure and
-//! tier-agnostic; this module owns traversal, tier resolution, and the verdict.
+//! Gathers the source once, runs each check, attaches the effective tier to every raw
+//! finding, applies `harness:allow` justifications to flag-tier findings, and assembles a
+//! tiered report. Checks themselves are pure and tier-agnostic; this module owns tier
+//! resolution, justification, and the verdict.
 
 pub mod dir_file_count;
 pub mod emojis;
 pub mod file_length;
+pub mod imports;
 pub mod module_blurb;
+pub mod pragma;
+pub mod swallowed_errors;
 pub mod workspace;
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::Result;
 use serde::Serialize;
-use walkdir::WalkDir;
 
 use crate::cli::CheckArgs;
 use crate::config::HarnessConfig;
-use crate::lang::Language;
 use crate::report;
 use crate::rules::{RuleSet, Tier};
+use crate::source;
 
 /// A violation as produced by a check, before a tier is attached.
 pub struct RawFinding {
@@ -52,12 +56,14 @@ pub struct Finding {
 /// The outcome of a check run.
 #[derive(Debug, Serialize)]
 pub struct Report {
-    /// Every finding, in traversal order.
+    /// Every reported finding, in traversal order.
     pub findings: Vec<Finding>,
     /// How many findings are blocking.
     pub blocking: usize,
     /// How many findings are flags.
     pub flagged: usize,
+    /// How many flag findings were suppressed by a justification.
+    pub allowed: usize,
 }
 
 /// Run the deterministic checks over the configured paths and print the report.
@@ -67,66 +73,73 @@ pub fn run(args: &CheckArgs) -> Result<bool> {
     // Load the project config and the canonical rule set (defaults if either is absent).
     let config = HarnessConfig::load(&args.config)?;
     let ruleset = RuleSet::load(&args.rules).unwrap_or_default();
-    let mut findings: Vec<Finding> = Vec::new();
-
-    // Walk each requested path, pruning ignored directories.
-    for root in &args.paths {
-        let walker = WalkDir::new(root)
-            .into_iter()
-            .filter_entry(|entry| !is_ignored(entry.path(), &config));
-        for entry in walker {
-            // Skip entries that could not be read.
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => continue,
-            };
-            let path = entry.path();
-            if entry.file_type().is_dir() {
-                // Directory-level check: too many sibling files.
-                let raws = dir_file_count::check(path, &config);
-                collect(&mut findings, path, raws, Tier::Flag, &config, &ruleset);
-            } else if entry.file_type().is_file() {
-                // Path-based check: transient files outside the workspace.
-                let raws = workspace::check(path, &config);
-                collect(&mut findings, path, raws, Tier::Block, &config, &ruleset);
-                // Content checks: read as text, skipping binary or unreadable files.
-                let content = match std::fs::read_to_string(path) {
-                    Ok(content) => content,
-                    Err(_) => continue,
-                };
-                collect(&mut findings, path, emojis::check(&content), Tier::Block, &config, &ruleset);
-                collect(&mut findings, path, file_length::check(&content, &config), Tier::Flag, &config, &ruleset);
-                // Language-aware check: the module blurb, when the language is known.
-                if let Some(language) = Language::from_path(path) {
-                    let raws = module_blurb::check(&content, language);
-                    collect(&mut findings, path, raws, Tier::Block, &config, &ruleset);
-                }
-            }
-        }
-    }
-
-    // Tally the findings and render the report.
-    let blocking = findings.iter().filter(|finding| finding.blocking).count();
-    let flagged = findings.iter().filter(|finding| finding.tier == "flag").count();
-    let report = Report { findings, blocking, flagged };
+    // Gather the source once, evaluate it, and render the report.
+    let walk = source::gather(&args.paths, &config);
+    let report = evaluate(&walk, &config, &ruleset);
     report::print(&report, args.format)?;
     Ok(report.blocking == 0)
 }
 
-/// Resolve each raw finding's tier and push it onto `out`, dropping disabled rules.
+/// Evaluate a gathered source tree against the rule set, returning the tiered report.
+///
+/// Shared by `check` (which prints it) and `score` (which summarizes it), so the tree is
+/// walked only once per command.
+pub fn evaluate(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleSet) -> Report {
+    let mut findings: Vec<Finding> = Vec::new();
+    let mut allowed: usize = 0;
+    let no_allows: HashSet<&str> = HashSet::new();
+
+    // Per-file checks, with this file's justifications applied to flag findings.
+    for file in &walk.files {
+        let allows = pragma::allowed_rules(&file.content);
+        let path = file.path.as_path();
+        collect(&mut findings, &mut allowed, path, workspace::check(path, &config), Tier::Block, &config, &ruleset, &allows);
+        collect(&mut findings, &mut allowed, path, emojis::check(&file.content), Tier::Block, &config, &ruleset, &allows);
+        collect(&mut findings, &mut allowed, path, file_length::check(&file.content, &config), Tier::Flag, &config, &ruleset, &allows);
+        collect(&mut findings, &mut allowed, path, swallowed_errors::check(&file.content, file.language), Tier::Block, &config, &ruleset, &allows);
+        if let Some(language) = file.language {
+            collect(&mut findings, &mut allowed, path, module_blurb::check(&file.content, language), Tier::Block, &config, &ruleset, &allows);
+        }
+    }
+
+    // Directory-level checks.
+    for dir in &walk.dirs {
+        collect(&mut findings, &mut allowed, dir, dir_file_count::check(dir, &config), Tier::Flag, &config, &ruleset, &no_allows);
+    }
+
+    // Cross-file checks: import cycles, reported on each file in the cycle.
+    for located in imports::check(&walk.files) {
+        collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Block, &config, &ruleset, &no_allows);
+    }
+
+    // Tally the findings into the report.
+    let blocking = findings.iter().filter(|finding| finding.blocking).count();
+    let flagged = findings.iter().filter(|finding| finding.tier == "flag").count();
+    Report { findings, blocking, flagged, allowed }
+}
+
+/// Resolve each raw finding's tier, apply justifications, and push survivors onto `out`.
+#[allow(clippy::too_many_arguments)]
 fn collect(
     out: &mut Vec<Finding>,
+    allowed: &mut usize,
     path: &Path,
     raws: Vec<RawFinding>,
     fallback: Tier,
     config: &HarnessConfig,
     ruleset: &RuleSet,
+    allows: &HashSet<&str>,
 ) {
     for raw in raws {
         // The effective tier: config override, else canonical default, else the fallback.
         let tier = ruleset.effective_tier(raw.rule_id, config, fallback);
         // A rule turned off for this project produces no finding.
         if tier == Tier::Off {
+            continue;
+        }
+        // A flag with a recorded justification is suppressed and counted as allowed.
+        if tier == Tier::Flag && allows.contains(raw.rule_id) {
+            *allowed += 1;
             continue;
         }
         out.push(Finding {
@@ -138,33 +151,4 @@ fn collect(
             message: raw.message,
         });
     }
-}
-
-/// Whether `path` is inside a directory the checks should not descend into.
-fn is_ignored(path: &Path, config: &HarnessConfig) -> bool {
-    // Build-output, VCS, and dependency directories are never checked.
-    const IGNORED: &[&str] = &[
-        ".git",
-        "target",
-        "node_modules",
-        ".claude",
-        "dist",
-        "build",
-        ".venv",
-        "__pycache__",
-        ".mypy_cache",
-        ".pytest_cache",
-    ];
-    // Prune when any path component is an ignored directory name.
-    for component in path.components() {
-        if let Some(name) = component.as_os_str().to_str() {
-            if IGNORED.contains(&name) {
-                return true;
-            }
-        }
-    }
-    // Prune the transient workspace subdirectories.
-    let workspace = &config.workspace.dir;
-    let text = path.to_string_lossy();
-    text.contains(&format!("{workspace}/scratch")) || text.contains(&format!("{workspace}/history"))
 }

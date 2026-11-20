@@ -33,10 +33,11 @@ fn print_text(report: &Report) {
     // Print the summary line and the pass/fail verdict.
     println!();
     println!(
-        "{} blocking, {} flagged, {} total",
+        "{} blocking, {} flagged, {} total ({} allowed by justification)",
         report.blocking,
         report.flagged,
-        report.findings.len()
+        report.findings.len(),
+        report.allowed
     );
     if report.blocking == 0 {
         println!("check passed");

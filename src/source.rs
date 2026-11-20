@@ -1,0 +1,89 @@
+//! Gathering source files for the checks and the scorecard.
+//!
+//! Walks the input paths once, reads each text file, and classifies it by language, so
+//! `check` and `score` work from the same traversal instead of each walking the tree.
+
+use std::path::{Path, PathBuf};
+
+use walkdir::WalkDir;
+
+use crate::config::HarnessConfig;
+use crate::lang::Language;
+
+/// A source file read from disk, with its detected language.
+pub struct SourceFile {
+    /// The file's path, as walked.
+    pub path: PathBuf,
+    /// The file's full text content.
+    pub content: String,
+    /// The detected language, or `None` when the extension is unknown.
+    pub language: Option<Language>,
+}
+
+/// The result of walking the inputs: readable files and the directories seen.
+pub struct Walk {
+    /// Every readable text file found.
+    pub files: Vec<SourceFile>,
+    /// Every directory visited, for directory-level checks.
+    pub dirs: Vec<PathBuf>,
+}
+
+/// Walk `paths`, pruning ignored directories, and return readable files and directories.
+///
+/// Binary and unreadable files are silently skipped, since the checks operate on text.
+pub fn gather(paths: &[PathBuf], config: &HarnessConfig) -> Walk {
+    let mut files = Vec::new();
+    let mut dirs = Vec::new();
+    // Walk each requested path, pruning ignored directories as we descend.
+    for root in paths {
+        let walker = WalkDir::new(root)
+            .into_iter()
+            .filter_entry(|entry| !is_ignored(entry.path(), config));
+        for entry in walker.filter_map(|entry| entry.ok()) {
+            let path = entry.path();
+            if entry.file_type().is_dir() {
+                // Record directories for directory-level checks.
+                dirs.push(path.to_path_buf());
+            } else if entry.file_type().is_file() {
+                // Read as text, skipping anything that is not valid UTF-8.
+                if let Ok(content) = std::fs::read_to_string(path) {
+                    files.push(SourceFile {
+                        path: path.to_path_buf(),
+                        content,
+                        language: Language::from_path(path),
+                    });
+                }
+            }
+        }
+    }
+    Walk { files, dirs }
+}
+
+/// Whether `path` is inside a directory the harness should not descend into.
+pub fn is_ignored(path: &Path, config: &HarnessConfig) -> bool {
+    // Build-output, VCS, and dependency directories are never checked.
+    const IGNORED: &[&str] = &[
+        ".git",
+        "target",
+        "node_modules",
+        ".claude",
+        "dist",
+        "build",
+        ".venv",
+        "__pycache__",
+        ".mypy_cache",
+        ".pytest_cache",
+    ];
+    // Prune when any path component is an ignored directory name.
+    for component in path.components() {
+        if let Some(name) = component.as_os_str().to_str() {
+            if IGNORED.contains(&name) {
+                return true;
+            }
+        }
+    }
+    // Prune the transient workspace subdirectories.
+    let workspace = &config.workspace.dir;
+    let text = path.to_string_lossy();
+    text.contains(&format!("{workspace}/scratch")) || text.contains(&format!("{workspace}/history"))
+}

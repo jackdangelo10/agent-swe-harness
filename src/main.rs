@@ -9,6 +9,8 @@ mod config;
 mod lang;
 mod report;
 mod rules;
+mod score;
+mod source;
 
 use std::process::ExitCode;
 
@@ -26,6 +28,7 @@ fn main() -> ExitCode {
     // Dispatch to the handler for the chosen subcommand.
     let outcome = match cli.command {
         Command::Check(args) => check::run(&args),
+        Command::Score(args) => score::run(&args),
         Command::Rules(args) => match args.command {
             RulesCommand::Compile(compile_args) => rules::compile::run(&compile_args),
         },

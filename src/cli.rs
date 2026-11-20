@@ -21,6 +21,8 @@ pub struct Cli {
 pub enum Command {
     /// Check files against the deterministic rule set.
     Check(CheckArgs),
+    /// Print the harness scorecard for the given paths.
+    Score(ScoreArgs),
     /// Work with the canonical rule set.
     Rules(RulesArgs),
 }
@@ -32,6 +34,23 @@ pub struct CheckArgs {
     #[arg(default_value = ".")]
     pub paths: Vec<PathBuf>,
     /// Output format for the report.
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: OutputFormat,
+    /// Path to the project config file.
+    #[arg(long, default_value = "harness.config.toml")]
+    pub config: PathBuf,
+    /// Path to the canonical rule set, used for effective tiers.
+    #[arg(long, default_value = "rules/rules.toml")]
+    pub rules: PathBuf,
+}
+
+/// Arguments for `swe-harness score`.
+#[derive(Debug, Args)]
+pub struct ScoreArgs {
+    /// Paths to score; defaults to the current directory.
+    #[arg(default_value = ".")]
+    pub paths: Vec<PathBuf>,
+    /// Output format for the scorecard.
     #[arg(long, value_enum, default_value = "text")]
     pub format: OutputFormat,
     /// Path to the project config file.
