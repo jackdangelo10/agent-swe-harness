@@ -73,6 +73,7 @@ pub fn is_ignored(path: &Path, config: &HarnessConfig) -> bool {
         "__pycache__",
         ".mypy_cache",
         ".pytest_cache",
+        ".godot",
     ];
     // Prune when any path component is an ignored directory name.
     for component in path.components() {

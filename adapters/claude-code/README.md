@@ -27,18 +27,21 @@ harness around the agent.
 
 ## Install
 
-1. Build the binary: `cargo build --release` (or put `swe-harness` on `PATH` and replace
-   `${CLAUDE_PROJECT_DIR}/target/release/swe-harness` with `swe-harness` in the snippet).
-2. Merge `settings.snippet.json` into `.claude/settings.json` (create it if absent).
-3. Copy `skills/swe-verify/` to `.claude/skills/swe-verify/`.
-4. Copy `agents/harness-reviewer.md` to `.claude/agents/` if you want the reviewer.
-5. Trust the workspace when prompted, then confirm with `/hooks` that the three hooks are
-   registered.
+The easy path — one command installs everything, including these hooks and the skill:
 
-Note: `swe-harness init` currently scaffolds the config, canonical rules, `ai_workspace/`
-conventions, the reviewer, and the generated agent docs — but not yet these Claude Code
-hooks or the `swe-verify` skill. Install those by hand with steps 2–4 above for now
-(wiring them into `init` is tracked in DESIGN.md §12).
+```
+cargo install --git <harness-repo-url>   # one-time: puts `swe-harness` on PATH
+cd /path/to/your-repo && swe-harness init .
+```
+
+`init` writes `.claude/settings.json` (the three hooks), `.claude/skills/swe-verify/`, and
+`.claude/agents/harness-reviewer.md`, and appends the transient paths to `.gitignore`. It
+never clobbers: if `.claude/settings.json` already exists it is skipped, and you merge the
+hooks from this `settings.snippet.json` by hand. Then open the repo in Claude Code, trust the
+workspace, and run `/hooks` to confirm the three hooks are registered.
+
+The hook commands call a bare `swe-harness`, so it must be on PATH (which `cargo install`
+handles). If a hook can't find it, use the absolute path to the binary instead.
 
 ## The enforcement loop
 

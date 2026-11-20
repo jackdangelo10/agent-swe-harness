@@ -33,6 +33,18 @@ fn init_then_check_passes() {
         .status()
         .expect("run init");
     assert!(init.success(), "init should succeed");
+    // The live Claude Code layer is scaffolded, not just the config and docs.
+    assert!(dir.join(".claude/settings.json").exists(), "init writes the hook settings");
+    assert!(
+        dir.join(".claude/skills/swe-verify/SKILL.md").exists(),
+        "init writes the verification swarm skill"
+    );
+    // The transient, per-working-tree paths are gitignored.
+    let gitignore = std::fs::read_to_string(dir.join(".gitignore")).expect("gitignore written");
+    assert!(
+        gitignore.contains("ai_workspace/verification/"),
+        "init gitignores the verdict records"
+    );
     // The scaffolded repo must pass its own gate.
     let check = Command::new(binary())
         .args(["check", dir.to_str().unwrap()])

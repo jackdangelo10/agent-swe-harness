@@ -310,8 +310,9 @@ are deliberate: `file_length` and `dir_file_count` are **flag**, never block —
 Agent-agnostic, language-aware, one binary. Commands:
 
 - `swe-harness init` — scaffold `harness.config.toml`, the canonical rules, `ai_workspace/`,
-  the reviewer, and the generated rules docs. (It prints a hint to install the git hook and
-  the live Claude Code layer rather than writing them; see §12.)
+  the reviewer, the generated rules docs, and the live Claude Code layer (`.claude/`: the
+  hooks, the `swe-verify` skill, and the reviewer subagent), plus the transient `.gitignore`
+  entries. (It prints a hint to install the git `pre-commit` hook, which it does not write.)
 - `swe-harness check [paths…]` — run all applicable rules; exit non-zero on any Tier-A
   violation or unjustified Tier-B. JSON output for adapters, human output for terminals.
 - `swe-harness plan <task>` — open/append a brief in `ai_workspace/briefs/` and set the
@@ -456,10 +457,10 @@ change. This is how we prove the harness earns its friction.
 Declared in `rules/rules.toml` but without a dedicated checker yet, so currently enforced
 only by the verification swarm or the reviewer: `dead_code`, `docstring_sync`,
 `filename_symbol`, `magic_values`, `body_comments` density, `tests_for_logic`,
-`feature_boundaries`. Also pending: `swe-harness init` scaffolding the Claude Code hooks and
-the `swe-verify` skill (today it scaffolds config/rules/workspace/docs but the live layer is
-installed by hand), and per-directory config overrides for monorepos. These are the natural
-next increment.
+`feature_boundaries`. Also pending: per-directory config overrides for monorepos, and an
+`init` language flag (today it writes the full language list for the user to trim). These are
+the natural next increment. (`swe-harness init` now installs the live Claude Code layer —
+hooks, the `swe-verify` skill, and the reviewer — alongside the config and docs.)
 
 ---
 

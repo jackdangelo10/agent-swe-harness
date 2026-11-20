@@ -1,55 +1,91 @@
 # agent-swe-harness
 
-A harness that makes generic LLM coding agents (Claude Code, Antigravity, Codex) hold to
-software-engineering discipline they otherwise drop as a repository grows: reuse over
-reimplementation, sound abstractions, feature-oriented organization, strong typing,
-functional comments, and interviewing the user on ambiguity instead of guessing.
+A harness that makes generic LLM coding agents hold to software-engineering discipline they
+otherwise drop as a repository grows: reuse over reimplementation, sound abstractions,
+feature-oriented organization, strong typing, functional comments, and interviewing the user
+on ambiguity instead of guessing.
 
 Rules are **active, not advisory** — they run, block, and inject at the moment of the
-relevant action, tiered by how mechanically checkable each one is.
+relevant action, tiered by how mechanically checkable each one is. On Claude Code the harness
+goes further: it **forces the agent to spend dedicated verification agents** on these
+principles before a task can finish. Codex and Antigravity get the portable surface
+(generated rule docs + the git pre-commit gate).
+
+See [DESIGN.md](DESIGN.md) for the full design.
+
+## Install into an existing repo (two commands)
+
+```bash
+# 1. Install the CLI once (builds from GitHub, puts `swe-harness` on your PATH)
+cargo install --git https://github.com/<you>/agent-swe-harness
+
+# 2. From inside the repo you want to harness:
+cd /path/to/your-repo && swe-harness init .
+```
+
+`init` scaffolds everything and never clobbers existing files:
+
+- `harness.config.toml`, `rules/rules.toml` — the rule set and per-repo tiers
+- `ai_workspace/` — briefs, ADRs, the concept registry, glossary
+- `CLAUDE.md` / `AGENTS.md` — generated agent rule docs
+- `.claude/settings.json` — the three Claude Code hooks (PostToolUse, Stop, SessionStart)
+- `.claude/skills/swe-verify/` — the per-principle verification swarm
+- `.claude/agents/harness-reviewer.md` — the judgment-layer reviewer
+- appends the transient paths to `.gitignore`
+
+Then open the repo in Claude Code, **trust the workspace**, and run `/hooks` to confirm.
+
+> Prerequisite: [Rust](https://rustup.rs) (`rustup`, not `brew install rust`). The hooks call
+> a bare `swe-harness`, so it must be on PATH — `cargo install` handles that.
+
+## Enforcement model (in one breath)
+
+Three layers — prevention (guidance injected at the right moment), detection (the standalone
+`swe-harness` validator wired into git pre-commit and the Claude Code edit hook), correction
+(a plan-time interview gate, the reviewer subagent, and the live verification swarm) — across
+two surfaces, edit-time and plan-time. Tiers: **block** (reject), **flag** (warn, pass only
+with a recorded justification), **judgment** (reviewer, which forwards uncertainty to the
+user), **advisory** (pure guidance).
+
+On Claude Code this is live: a **PostToolUse** hook checks each edit, a **Stop** hook refuses
+to let the turn end until the change set has a sealed, passing verdict, and the **swe-verify**
+skill fans out one verification agent per principle — each on a cost-appropriate model (Haiku
+for mechanical checks, Sonnet for reasoning, Opus for the hardest abstraction call).
 
 ## Map
 
 - `DESIGN.md` — the full design: philosophy, tiers, architecture, rule catalog, roadmap.
 - `rules/rules.toml` — the canonical rule set, the single source of truth.
-- `rules/README.md` — how rules compile to each agent's docs and how tiers resolve.
 - `harness.config.toml` — per-project language selection and tier/threshold overrides.
-- `CLAUDE.md` — agent-facing rules, generated from `rules/rules.toml`.
-- `ai_workspace/` — the agent's scratch and memory (briefs, ADRs, concept registry);
-  see its `README.md`.
-
-## Enforcement model (in one breath)
-
-Three layers — prevention (guidance injected at the right moment), detection (a standalone
-`swe-harness` validator wired into git pre-commit and each agent's edit hook), correction
-(a plan-time interview gate and a reviewer subagent) — across two surfaces, edit-time and
-plan-time. Tiers: **block** (reject), **flag** (warn, pass only with a recorded
-justification), **judgment** (reviewer, which forwards uncertainty to the user).
+- `CLAUDE.md` / `AGENTS.md` — agent-facing rules, generated from `rules/rules.toml`.
+- `ai_workspace/` — the agent's scratch and memory (briefs, ADRs, concept registry).
+- `adapters/` — per-agent bindings (git, Claude Code hooks + skill, Codex, Antigravity).
+- `reviewer/REVIEW.md` — the agent-agnostic judgment-layer reviewer.
 
 ## Commands
 
-Built with `cargo build --release`; the binary is `target/release/swe-harness`.
-
-- `swe-harness check [paths]` — run the deterministic checks; exits non-zero on a blocking
-  finding. This is the gate (git pre-commit, CI).
-- `swe-harness lint [paths]` — run the installed external linters (clippy, tsc, mypy, ruff,
-  go vet, gdlint) for the repo's languages; findings are flags, missing tools are skipped.
-- `swe-harness score [paths]` — the scorecard: files by language, line and directory
-  metrics, finding counts, workspace metrics.
-- `swe-harness plan new <slug>` / `plan status` — author task briefs and report their
-  open-ambiguity state.
-- `swe-harness registry list` / `registry check` — inspect the concept registry and verify
-  its locations still exist.
-- `swe-harness deps <crates|npm|pypi> <package>` — report a package's latest version from
-  its registry.
-- `swe-harness rules compile` — regenerate `CLAUDE.md` and `AGENTS.md` from
-  `rules/rules.toml`.
+```
+swe-harness init [dir]                     # scaffold the harness + live layer into a repo
+swe-harness check [paths]                  # the deterministic gate (non-zero on a block)
+swe-harness lint [paths]                   # installed external linters (clippy/tsc/mypy/ruff/…)
+swe-harness score [paths]                  # the scorecard
+swe-harness plan new <slug> | status       # author briefs; report open-ambiguity state
+swe-harness registry list | check          # inspect/verify the concept registry
+swe-harness deps <crates|npm|pypi> <pkg>   # latest version from the registry
+swe-harness rules compile                  # regenerate CLAUDE.md / AGENTS.md
+swe-harness verify status                  # the verification gate's current reading
+swe-harness hook <post-edit|stop|session-start>   # the Claude Code hook handlers
+```
 
 Justify a flag with a `harness:allow <rule_id> reason=...` comment in the file.
 
+## Languages
+
+TypeScript/JavaScript, Python, Rust, Go, and GDScript (Godot). After `init`, set the active
+set in `harness.config.toml`, e.g. `languages = ["gdscript"]` for a Godot project.
+
 ## Status
 
-Phases 0–4 are implemented and the harness passes its own rules (`check .` is clean, and it
-is clippy-clean via `lint`). Remaining checks and a `swe-harness init` scaffolder are listed
-under `DESIGN.md` §12 "Not yet implemented". Adapters for git, Claude Code, Codex, and
-Antigravity live in `adapters/`; the agent-agnostic reviewer is `reviewer/REVIEW.md`.
+Phases 0–5 are implemented and the harness passes its own rules (`check .` is clean,
+clippy-clean via `lint`), self-verified by its own swarm. Remaining checks and per-directory
+monorepo config are listed under `DESIGN.md` §12.

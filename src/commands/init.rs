@@ -26,6 +26,33 @@ const BRIEF_TEMPLATE: &str = include_str!("../../ai_workspace/briefs/_template.m
 const GLOSSARY_README: &str = include_str!("../../docs/glossary/README.md");
 /// The agent-agnostic reviewer instructions, embedded at build time.
 const REVIEWER: &str = include_str!("../../reviewer/REVIEW.md");
+/// The swe-verify verification swarm skill, embedded at build time.
+const SWE_VERIFY_SKILL: &str = include_str!("../../adapters/claude-code/skills/swe-verify/SKILL.md");
+/// The Claude Code reviewer subagent definition, embedded at build time.
+const REVIEWER_AGENT: &str = include_str!("../../adapters/claude-code/agents/harness-reviewer.md");
+
+/// The Claude Code hook settings for an installed `swe-harness` (on PATH).
+///
+/// This differs from the harness's own repo snippet, which points at a local build; a
+/// scaffolded repo expects `swe-harness` to be installed globally (via `cargo install`).
+const CLAUDE_SETTINGS: &str = r#"{
+  "hooks": {
+    "PostToolUse": [
+      { "matcher": "Edit|Write|MultiEdit", "hooks": [{ "type": "command", "command": "swe-harness hook post-edit" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "swe-harness hook stop" }] }
+    ],
+    "SessionStart": [
+      { "matcher": "startup|resume|clear", "hooks": [{ "type": "command", "command": "swe-harness hook session-start" }] }
+    ]
+  }
+}
+"#;
+
+/// The transient, per-working-tree paths the scaffolded repo should gitignore.
+const GITIGNORE_ENTRIES: &[&str] =
+    &["ai_workspace/scratch/", "ai_workspace/history/", "ai_workspace/verification/"];
 
 /// A fresh, empty concept registry for a new repo.
 const REGISTRY_SEED: &str = "\
@@ -54,6 +81,10 @@ pub fn run(args: &InitArgs) -> Result<bool> {
         ("ai_workspace/registry/concepts.toml", REGISTRY_SEED),
         ("docs/glossary/README.md", GLOSSARY_README),
         ("reviewer/REVIEW.md", REVIEWER),
+        // The live Claude Code enforcement layer: hooks, the swarm skill, the reviewer.
+        (".claude/settings.json", CLAUDE_SETTINGS),
+        (".claude/skills/swe-verify/SKILL.md", SWE_VERIFY_SKILL),
+        (".claude/agents/harness-reviewer.md", REVIEWER_AGENT),
     ];
     for (relative, content) in templates {
         write_if_absent(base, relative, content)?;
@@ -63,6 +94,9 @@ pub fn run(args: &InitArgs) -> Result<bool> {
     for dir in ["ai_workspace/scratch", "ai_workspace/history"] {
         std::fs::create_dir_all(base.join(dir)).with_context(|| format!("creating {dir}"))?;
     }
+
+    // Gitignore the transient, per-working-tree state (keeping the durable workspace).
+    ensure_gitignore(base, GITIGNORE_ENTRIES)?;
 
     // Generate the agent docs from the just-written rule set and default config.
     let ruleset: RuleSet = toml::from_str(RULES).context("parsing embedded rules")?;
@@ -75,10 +109,91 @@ pub fn run(args: &InitArgs) -> Result<bool> {
     println!();
     println!("harness initialized in {}", base.display());
     println!("next:");
-    println!("  - gitignore 'ai_workspace/scratch/' and 'ai_workspace/history/' (keep the rest)");
-    println!("  - run 'swe-harness check .' to see the gate, 'swe-harness score .' for metrics");
-    println!("  - install the git hook from the harness adapters/git/ to block on commit");
+    println!("  - ensure 'swe-harness' is on PATH (install it with: cargo install --git <repo-url>)");
+    println!("  - open the repo in Claude Code, trust the workspace, and run /hooks to confirm");
+    println!("  - if .claude/settings.json already existed, merge the hooks shown in that file");
+    println!("  - run 'swe-harness check .' for the gate, 'swe-harness score .' for metrics");
     Ok(true)
+}
+
+/// Ensure `.gitignore` under `base` contains each entry, appending any that are missing.
+fn ensure_gitignore(base: &Path, entries: &[&str]) -> Result<()> {
+    let path = base.join(".gitignore");
+    // Read the existing file, distinguishing "absent" (start empty) from a real read error.
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    };
+    // Keep only the entries not already listed.
+    let missing: Vec<&str> = entries
+        .iter()
+        .copied()
+        .filter(|entry| !existing.lines().any(|line| line.trim() == *entry))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    // Append the missing entries under a labeled block, preserving existing content.
+    let mut out = existing;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str("\n# agent-swe-harness: transient, per-working-tree state\n");
+    for entry in &missing {
+        out.push_str(entry);
+        out.push('\n');
+    }
+    std::fs::write(&path, out).with_context(|| format!("writing {}", path.display()))?;
+    println!("  update .gitignore (+{} entries)", missing.len());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unique, freshly created temp directory for a test.
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("swe-harness-init-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    /// ensure_gitignore appends only missing entries, preserves existing ones, and is idempotent.
+    #[test]
+    fn gitignore_appends_missing_and_preserves_existing() {
+        let dir = temp_dir("gitignore");
+        // Seed an existing .gitignore with an unrelated line and one of the entries.
+        std::fs::write(dir.join(".gitignore"), "target/\nai_workspace/scratch/\n").expect("seed");
+        ensure_gitignore(&dir, GITIGNORE_ENTRIES).expect("first run");
+        let after = std::fs::read_to_string(dir.join(".gitignore")).expect("read");
+        // Pre-existing content is preserved.
+        assert!(after.contains("target/"));
+        // An already-present entry is not duplicated.
+        assert_eq!(after.matches("ai_workspace/scratch/").count(), 1);
+        // The missing entries were appended.
+        assert!(after.contains("ai_workspace/history/"));
+        assert!(after.contains("ai_workspace/verification/"));
+        // A second run changes nothing (idempotent).
+        ensure_gitignore(&dir, GITIGNORE_ENTRIES).expect("second run");
+        assert_eq!(after, std::fs::read_to_string(dir.join(".gitignore")).expect("read again"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ensure_gitignore creates the file with every entry when none exists.
+    #[test]
+    fn gitignore_created_when_absent() {
+        let dir = temp_dir("gitignore-absent");
+        ensure_gitignore(&dir, GITIGNORE_ENTRIES).expect("run");
+        let text = std::fs::read_to_string(dir.join(".gitignore")).expect("read");
+        for entry in GITIGNORE_ENTRIES {
+            assert!(text.contains(entry), "entry {entry} present");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// Write `content` to `base/relative`, creating parents, unless the file already exists.
