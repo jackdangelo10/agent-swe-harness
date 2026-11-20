@@ -55,6 +55,39 @@ fn init_then_check_passes() {
 }
 
 #[test]
+fn uninstall_reverses_init() {
+    // Scaffold, then uninstall, and confirm the harness files are gone.
+    let dir = temp_dir("uninstall");
+    cleanup(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    // A pre-existing .gitignore the user owns, which uninstall must preserve.
+    std::fs::write(dir.join(".gitignore"), "node_modules/\n").expect("seed gitignore");
+    let init = Command::new(binary())
+        .args(["init", dir.to_str().unwrap()])
+        .status()
+        .expect("run init");
+    assert!(init.success(), "init should succeed");
+    assert!(dir.join("CLAUDE.md").exists(), "init writes CLAUDE.md");
+    assert!(dir.join("rules/rules.toml").exists(), "init writes the rules");
+    // Uninstall and verify removal.
+    let uninstall = Command::new(binary())
+        .args(["uninstall", dir.to_str().unwrap()])
+        .status()
+        .expect("run uninstall");
+    assert!(uninstall.success(), "uninstall should succeed");
+    assert!(!dir.join("CLAUDE.md").exists(), "uninstall removes CLAUDE.md");
+    assert!(!dir.join("rules/rules.toml").exists(), "uninstall removes the rules");
+    assert!(
+        !dir.join(".claude/settings.json").exists(),
+        "a settings file of only harness hooks is removed"
+    );
+    // The user's own gitignore content survives.
+    let gitignore = std::fs::read_to_string(dir.join(".gitignore")).expect("gitignore kept");
+    assert!(gitignore.contains("node_modules/"), "the user's gitignore lines are preserved");
+    cleanup(&dir);
+}
+
+#[test]
 fn check_fails_on_a_blocking_finding() {
     // Create a file with an emoji, which is a blocking finding.
     let dir = temp_dir("bad-emoji");

@@ -29,8 +29,8 @@ cd /path/to/your-repo && swe-harness init .
 - `ai_workspace/` — briefs, ADRs, the concept registry, glossary
 - `CLAUDE.md` / `AGENTS.md` — generated agent rule docs
 - `.claude/settings.json` — the three Claude Code hooks (PostToolUse, Stop, SessionStart);
-  if that file already exists, the hooks go in `.claude/settings.local.json` instead, which
-  Claude Code merges, so nothing is overwritten
+  if that file already exists, the hooks are **merged** into it, keeping your own hooks and
+  settings (idempotent on a re-run)
 - `.claude/skills/swe-verify/` — the per-principle verification swarm
 - `.claude/agents/harness-reviewer.md` — the judgment-layer reviewer
 - appends the transient paths to `.gitignore`
@@ -68,6 +68,7 @@ for mechanical checks, Sonnet for reasoning, Opus for the hardest abstraction ca
 
 ```
 swe-harness init [dir]                     # scaffold the harness + live layer into a repo
+swe-harness uninstall [dir]                # reverse init: remove exactly what it installed
 swe-harness check [paths]                  # the deterministic gate (non-zero on a block)
 swe-harness lint [paths]                   # installed external linters (clippy/tsc/mypy/ruff/…)
 swe-harness score [paths]                  # the scorecard

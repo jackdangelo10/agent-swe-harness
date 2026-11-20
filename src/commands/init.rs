@@ -9,6 +9,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 use crate::cli::InitArgs;
+use crate::commands::claude_settings;
 use crate::config::HarnessConfig;
 use crate::rules::{compile, RuleSet};
 
@@ -31,28 +32,35 @@ const SWE_VERIFY_SKILL: &str = include_str!("../../adapters/claude-code/skills/s
 /// The Claude Code reviewer subagent definition, embedded at build time.
 const REVIEWER_AGENT: &str = include_str!("../../adapters/claude-code/agents/harness-reviewer.md");
 
-/// The Claude Code hook settings for an installed `swe-harness` (on PATH).
-///
-/// This differs from the harness's own repo snippet, which points at a local build; a
-/// scaffolded repo expects `swe-harness` to be installed globally (via `cargo install`).
-const CLAUDE_SETTINGS: &str = r#"{
-  "hooks": {
-    "PostToolUse": [
-      { "matcher": "Edit|Write|MultiEdit", "hooks": [{ "type": "command", "command": "swe-harness hook post-edit" }] }
-    ],
-    "Stop": [
-      { "hooks": [{ "type": "command", "command": "swe-harness hook stop" }] }
-    ],
-    "SessionStart": [
-      { "matcher": "startup|resume|clear", "hooks": [{ "type": "command", "command": "swe-harness hook session-start" }] }
-    ]
-  }
-}
-"#;
-
 /// The transient, per-working-tree paths the scaffolded repo should gitignore.
-const GITIGNORE_ENTRIES: &[&str] =
+pub(crate) const GITIGNORE_ENTRIES: &[&str] =
     &["ai_workspace/scratch/", "ai_workspace/history/", "ai_workspace/verification/"];
+
+/// The static templates init writes: (repo-relative path, embedded content).
+const TEMPLATES: &[(&str, &str)] = &[
+    ("harness.config.toml", CONFIG),
+    ("rules/rules.toml", RULES),
+    ("ai_workspace/README.md", WORKSPACE_README),
+    ("ai_workspace/adr/0000-template.md", ADR_TEMPLATE),
+    ("ai_workspace/briefs/_template.md", BRIEF_TEMPLATE),
+    ("ai_workspace/registry/concepts.toml", REGISTRY_SEED),
+    ("docs/glossary/README.md", GLOSSARY_README),
+    ("reviewer/REVIEW.md", REVIEWER),
+    // The live Claude Code enforcement layer: the swarm skill and the reviewer subagent.
+    (".claude/skills/swe-verify/SKILL.md", SWE_VERIFY_SKILL),
+    (".claude/agents/harness-reviewer.md", REVIEWER_AGENT),
+];
+
+/// The agent docs init generates from the rule set, beyond the static templates.
+const GENERATED_DOCS: &[&str] = &["CLAUDE.md", "AGENTS.md"];
+
+/// Every file init scaffolds, as repo-relative paths, for `uninstall` to remove.
+///
+/// Derived from `TEMPLATES` plus the generated docs, so the install and uninstall views of
+/// "what the harness wrote" cannot drift apart.
+pub(crate) fn managed_files() -> Vec<&'static str> {
+    TEMPLATES.iter().map(|(path, _)| *path).chain(GENERATED_DOCS.iter().copied()).collect()
+}
 
 /// A fresh, empty concept registry for a new repo.
 const REGISTRY_SEED: &str = "\
@@ -72,20 +80,7 @@ schema = 1
 pub fn run(args: &InitArgs) -> Result<bool> {
     let base = &args.dir;
     // Write every static template, skipping anything already present.
-    let templates: &[(&str, &str)] = &[
-        ("harness.config.toml", CONFIG),
-        ("rules/rules.toml", RULES),
-        ("ai_workspace/README.md", WORKSPACE_README),
-        ("ai_workspace/adr/0000-template.md", ADR_TEMPLATE),
-        ("ai_workspace/briefs/_template.md", BRIEF_TEMPLATE),
-        ("ai_workspace/registry/concepts.toml", REGISTRY_SEED),
-        ("docs/glossary/README.md", GLOSSARY_README),
-        ("reviewer/REVIEW.md", REVIEWER),
-        // The live Claude Code enforcement layer: the swarm skill and the reviewer.
-        (".claude/skills/swe-verify/SKILL.md", SWE_VERIFY_SKILL),
-        (".claude/agents/harness-reviewer.md", REVIEWER_AGENT),
-    ];
-    for (relative, content) in templates {
+    for (relative, content) in TEMPLATES {
         write_if_absent(base, relative, content)?;
     }
 
@@ -119,23 +114,28 @@ pub fn run(args: &InitArgs) -> Result<bool> {
 
 /// Install the Claude Code hook settings without clobbering an existing configuration.
 ///
-/// On a fresh repo the hooks become `.claude/settings.json`. If that file already exists,
-/// the hooks are written to `.claude/settings.local.json` instead, which Claude Code merges
-/// with the existing settings, so init just works with no manual merge. If both already
-/// exist, the user is told to merge by hand rather than guessing a merge of their config.
+/// On a fresh repo the hooks become `.claude/settings.json`. If that file already exists, the
+/// harness hooks are merged into it, keeping the user's own hooks and settings; a re-run adds
+/// nothing. A settings file that is not valid JSON is left untouched with a note to merge by
+/// hand, since the harness will not risk the user's configuration.
 fn install_hook_settings(base: &Path) -> Result<()> {
-    let primary = base.join(".claude/settings.json");
-    let overlay = base.join(".claude/settings.local.json");
-    if !primary.exists() {
+    let path = base.join(".claude/settings.json");
+    if !path.exists() {
         // Fresh repo: the hooks are the main settings file.
-        write_if_absent(base, ".claude/settings.json", CLAUDE_SETTINGS)?;
-    } else if !overlay.exists() {
-        // settings.json is taken: write to the local overlay, which Claude Code merges.
-        write_if_absent(base, ".claude/settings.local.json", CLAUDE_SETTINGS)?;
-        println!("  note   .claude/settings.json existed; wrote hooks to settings.local.json");
-    } else {
-        // Both exist: do not guess a merge of the user's config.
-        println!("  skip   .claude/settings.json and settings.local.json exist; merge the hooks by hand");
+        write_if_absent(base, ".claude/settings.json", &claude_settings::fresh_settings())?;
+        return Ok(());
+    }
+    // Merge the hooks into the existing settings, idempotently.
+    let existing = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    match claude_settings::merge(&existing) {
+        Ok((_, 0)) => println!("  skip   .claude/settings.json (harness hooks already present)"),
+        Ok((merged, added)) => {
+            std::fs::write(&path, merged).with_context(|| format!("writing {}", path.display()))?;
+            println!("  merge  .claude/settings.json (+{added} hook(s), existing settings kept)");
+        }
+        Err(error) => {
+            println!("  skip   .claude/settings.json ({error}); merge the hooks by hand");
+        }
     }
     Ok(())
 }
@@ -226,45 +226,38 @@ mod tests {
         install_hook_settings(&dir).expect("install");
         let settings = std::fs::read_to_string(dir.join(".claude/settings.json")).expect("settings written");
         assert!(settings.contains("swe-harness hook post-edit"));
-        // A fresh repo needs no local overlay.
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When settings.json exists, the hooks merge in and the user's settings are kept.
+    #[test]
+    fn hook_settings_merge_into_existing() {
+        let dir = temp_dir("settings-merge");
+        std::fs::create_dir_all(dir.join(".claude")).expect("mkdir .claude");
+        // An existing settings.json with the user's own config.
+        std::fs::write(dir.join(".claude/settings.json"), "{\"permissions\":{\"allow\":[\"Bash\"]}}\n").expect("seed");
+        install_hook_settings(&dir).expect("install");
+        let settings = std::fs::read_to_string(dir.join(".claude/settings.json")).expect("read");
+        // The hooks are merged in and the user's permissions are kept.
+        assert!(settings.contains("swe-harness hook stop"));
+        assert!(settings.contains("permissions"));
+        // No overlay file is created.
         assert!(!dir.join(".claude/settings.local.json").exists());
+        // A second install is idempotent: still exactly one post-edit hook.
+        install_hook_settings(&dir).expect("re-install");
+        let again = std::fs::read_to_string(dir.join(".claude/settings.json")).expect("read again");
+        assert_eq!(again.matches("swe-harness hook post-edit").count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// When settings.json already exists, the hooks fall back to the local overlay.
+    /// init writes every file managed_files lists, so uninstall can remove them all.
     #[test]
-    fn hook_settings_fall_back_to_local_overlay() {
-        let dir = temp_dir("settings-fallback");
-        // Pre-create a settings.json so the primary slot is taken.
-        std::fs::create_dir_all(dir.join(".claude")).expect("mkdir .claude");
-        std::fs::write(dir.join(".claude/settings.json"), "{}\n").expect("seed settings");
-        install_hook_settings(&dir).expect("install");
-        // The existing file is untouched.
-        assert_eq!(std::fs::read_to_string(dir.join(".claude/settings.json")).expect("read"), "{}\n");
-        // The hooks land in the merged local overlay.
-        let overlay = std::fs::read_to_string(dir.join(".claude/settings.local.json")).expect("overlay written");
-        assert!(overlay.contains("swe-harness hook stop"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// When both settings files already exist, init clobbers neither and skips.
-    #[test]
-    fn hook_settings_skip_when_both_exist() {
-        let dir = temp_dir("settings-both");
-        // Pre-create both the primary settings and the local overlay.
-        std::fs::create_dir_all(dir.join(".claude")).expect("mkdir .claude");
-        std::fs::write(dir.join(".claude/settings.json"), "{\"a\":1}\n").expect("seed settings");
-        std::fs::write(dir.join(".claude/settings.local.json"), "{\"b\":2}\n").expect("seed overlay");
-        install_hook_settings(&dir).expect("install");
-        // Neither file is modified: the user's config is left for a manual merge.
-        assert_eq!(
-            std::fs::read_to_string(dir.join(".claude/settings.json")).expect("read"),
-            "{\"a\":1}\n"
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.join(".claude/settings.local.json")).expect("read"),
-            "{\"b\":2}\n"
-        );
+    fn init_writes_the_managed_files() {
+        let dir = temp_dir("managed");
+        run(&crate::cli::InitArgs { dir: dir.clone() }).expect("init");
+        for relative in managed_files() {
+            assert!(dir.join(relative).exists(), "init must write {relative}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

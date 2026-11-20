@@ -477,7 +477,10 @@ only by the verification swarm or the reviewer: `dead_code`, `docstring_sync`,
 `feature_boundaries`. Also pending: per-directory config overrides for monorepos, and an
 `init` language flag (today it writes the full language list for the user to trim). These are
 the natural next increment. (`swe-harness init` now installs the live Claude Code layer —
-hooks, the `swe-verify` skill, and the reviewer — alongside the config and docs.)
+hooks, the `swe-verify` skill, and the reviewer — alongside the config and docs, **merging**
+its hooks into an existing `.claude/settings.json` rather than overwriting it. `swe-harness
+uninstall` reverses an install exactly, keeping the user's own hooks, settings, and any
+hand-written agent docs.)
 
 ---
 

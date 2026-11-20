@@ -36,11 +36,15 @@ cd /path/to/your-repo && swe-harness init .
 
 `init` writes the three hooks, `.claude/skills/swe-verify/`, and
 `.claude/agents/harness-reviewer.md`, and appends the transient paths to `.gitignore`. It
-never clobbers: on a fresh repo the hooks become `.claude/settings.json`; if that already
-exists, they go in `.claude/settings.local.json` instead (which Claude Code merges with your
-settings), so there is no manual step. If both already exist, init leaves a note and you
-merge the three hooks from this `settings.snippet.json` by hand. Then open the repo in Claude
-Code, trust the workspace, and run `/hooks` to confirm the three hooks are registered.
+never clobbers: on a fresh repo the hooks become `.claude/settings.json`; if that file already
+exists, the hooks are **merged** into it, keeping your own hooks and settings, and a re-run
+adds nothing. A settings file that is not valid JSON is left untouched with a note to merge by
+hand. Then open the repo in Claude Code, trust the workspace, and run `/hooks` to confirm.
+
+`swe-harness uninstall` reverses all of it — it removes the harness hooks (keeping your own),
+the scaffold files, the `.gitignore` lines, the skill, and the agent, and prunes the
+directories that become empty. A `CLAUDE.md`/`AGENTS.md` you have replaced with hand-written
+content (no longer carrying the harness marker) is kept, not deleted.
 
 The hook commands call a bare `swe-harness`, so it must be on PATH (which `cargo install`
 handles). If a hook can't find it, use the absolute path to the binary instead.

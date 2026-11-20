@@ -21,6 +21,8 @@ pub struct Cli {
 pub enum Command {
     /// Scaffold the harness into a repository.
     Init(InitArgs),
+    /// Remove what `init` installed: hooks, scaffold, gitignore lines, skill, and agent.
+    Uninstall(UninstallArgs),
     /// Check files against the deterministic rule set.
     Check(CheckArgs),
     /// Print the harness scorecard for the given paths.
@@ -144,6 +146,14 @@ pub struct ScanArgs {
     /// Path to the project config file.
     #[arg(long, default_value = "harness.config.toml")]
     pub config: PathBuf,
+}
+
+/// Arguments for `swe-harness uninstall`.
+#[derive(Debug, Args)]
+pub struct UninstallArgs {
+    /// The directory to uninstall the harness from; defaults to the current directory.
+    #[arg(default_value = ".")]
+    pub dir: PathBuf,
 }
 
 /// Arguments for `swe-harness check`.
