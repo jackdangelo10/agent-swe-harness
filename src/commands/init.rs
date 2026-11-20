@@ -81,14 +81,16 @@ pub fn run(args: &InitArgs) -> Result<bool> {
         ("ai_workspace/registry/concepts.toml", REGISTRY_SEED),
         ("docs/glossary/README.md", GLOSSARY_README),
         ("reviewer/REVIEW.md", REVIEWER),
-        // The live Claude Code enforcement layer: hooks, the swarm skill, the reviewer.
-        (".claude/settings.json", CLAUDE_SETTINGS),
+        // The live Claude Code enforcement layer: the swarm skill and the reviewer.
         (".claude/skills/swe-verify/SKILL.md", SWE_VERIFY_SKILL),
         (".claude/agents/harness-reviewer.md", REVIEWER_AGENT),
     ];
     for (relative, content) in templates {
         write_if_absent(base, relative, content)?;
     }
+
+    // Install the hooks, falling back to the local overlay if settings.json already exists.
+    install_hook_settings(base)?;
 
     // Ensure the transient workspace directories exist.
     for dir in ["ai_workspace/scratch", "ai_workspace/history"] {
@@ -111,9 +113,31 @@ pub fn run(args: &InitArgs) -> Result<bool> {
     println!("next:");
     println!("  - ensure 'swe-harness' is on PATH (install it with: cargo install --git <repo-url>)");
     println!("  - open the repo in Claude Code, trust the workspace, and run /hooks to confirm");
-    println!("  - if .claude/settings.json already existed, merge the hooks shown in that file");
     println!("  - run 'swe-harness check .' for the gate, 'swe-harness score .' for metrics");
     Ok(true)
+}
+
+/// Install the Claude Code hook settings without clobbering an existing configuration.
+///
+/// On a fresh repo the hooks become `.claude/settings.json`. If that file already exists,
+/// the hooks are written to `.claude/settings.local.json` instead, which Claude Code merges
+/// with the existing settings, so init just works with no manual merge. If both already
+/// exist, the user is told to merge by hand rather than guessing a merge of their config.
+fn install_hook_settings(base: &Path) -> Result<()> {
+    let primary = base.join(".claude/settings.json");
+    let overlay = base.join(".claude/settings.local.json");
+    if !primary.exists() {
+        // Fresh repo: the hooks are the main settings file.
+        write_if_absent(base, ".claude/settings.json", CLAUDE_SETTINGS)?;
+    } else if !overlay.exists() {
+        // settings.json is taken: write to the local overlay, which Claude Code merges.
+        write_if_absent(base, ".claude/settings.local.json", CLAUDE_SETTINGS)?;
+        println!("  note   .claude/settings.json existed; wrote hooks to settings.local.json");
+    } else {
+        // Both exist: do not guess a merge of the user's config.
+        println!("  skip   .claude/settings.json and settings.local.json exist; merge the hooks by hand");
+    }
+    Ok(())
 }
 
 /// Ensure `.gitignore` under `base` contains each entry, appending any that are missing.
@@ -192,6 +216,55 @@ mod tests {
         for entry in GITIGNORE_ENTRIES {
             assert!(text.contains(entry), "entry {entry} present");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// On a fresh repo, the hooks are written to settings.json.
+    #[test]
+    fn hook_settings_written_fresh() {
+        let dir = temp_dir("settings-fresh");
+        install_hook_settings(&dir).expect("install");
+        let settings = std::fs::read_to_string(dir.join(".claude/settings.json")).expect("settings written");
+        assert!(settings.contains("swe-harness hook post-edit"));
+        // A fresh repo needs no local overlay.
+        assert!(!dir.join(".claude/settings.local.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When settings.json already exists, the hooks fall back to the local overlay.
+    #[test]
+    fn hook_settings_fall_back_to_local_overlay() {
+        let dir = temp_dir("settings-fallback");
+        // Pre-create a settings.json so the primary slot is taken.
+        std::fs::create_dir_all(dir.join(".claude")).expect("mkdir .claude");
+        std::fs::write(dir.join(".claude/settings.json"), "{}\n").expect("seed settings");
+        install_hook_settings(&dir).expect("install");
+        // The existing file is untouched.
+        assert_eq!(std::fs::read_to_string(dir.join(".claude/settings.json")).expect("read"), "{}\n");
+        // The hooks land in the merged local overlay.
+        let overlay = std::fs::read_to_string(dir.join(".claude/settings.local.json")).expect("overlay written");
+        assert!(overlay.contains("swe-harness hook stop"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When both settings files already exist, init clobbers neither and skips.
+    #[test]
+    fn hook_settings_skip_when_both_exist() {
+        let dir = temp_dir("settings-both");
+        // Pre-create both the primary settings and the local overlay.
+        std::fs::create_dir_all(dir.join(".claude")).expect("mkdir .claude");
+        std::fs::write(dir.join(".claude/settings.json"), "{\"a\":1}\n").expect("seed settings");
+        std::fs::write(dir.join(".claude/settings.local.json"), "{\"b\":2}\n").expect("seed overlay");
+        install_hook_settings(&dir).expect("install");
+        // Neither file is modified: the user's config is left for a manual merge.
+        assert_eq!(
+            std::fs::read_to_string(dir.join(".claude/settings.json")).expect("read"),
+            "{\"a\":1}\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(".claude/settings.local.json")).expect("read"),
+            "{\"b\":2}\n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

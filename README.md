@@ -28,7 +28,9 @@ cd /path/to/your-repo && swe-harness init .
 - `harness.config.toml`, `rules/rules.toml` — the rule set and per-repo tiers
 - `ai_workspace/` — briefs, ADRs, the concept registry, glossary
 - `CLAUDE.md` / `AGENTS.md` — generated agent rule docs
-- `.claude/settings.json` — the three Claude Code hooks (PostToolUse, Stop, SessionStart)
+- `.claude/settings.json` — the three Claude Code hooks (PostToolUse, Stop, SessionStart);
+  if that file already exists, the hooks go in `.claude/settings.local.json` instead, which
+  Claude Code merges, so nothing is overwritten
 - `.claude/skills/swe-verify/` — the per-principle verification swarm
 - `.claude/agents/harness-reviewer.md` — the judgment-layer reviewer
 - appends the transient paths to `.gitignore`

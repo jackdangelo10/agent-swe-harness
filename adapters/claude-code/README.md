@@ -34,11 +34,13 @@ cargo install --git <harness-repo-url>   # one-time: puts `swe-harness` on PATH
 cd /path/to/your-repo && swe-harness init .
 ```
 
-`init` writes `.claude/settings.json` (the three hooks), `.claude/skills/swe-verify/`, and
+`init` writes the three hooks, `.claude/skills/swe-verify/`, and
 `.claude/agents/harness-reviewer.md`, and appends the transient paths to `.gitignore`. It
-never clobbers: if `.claude/settings.json` already exists it is skipped, and you merge the
-hooks from this `settings.snippet.json` by hand. Then open the repo in Claude Code, trust the
-workspace, and run `/hooks` to confirm the three hooks are registered.
+never clobbers: on a fresh repo the hooks become `.claude/settings.json`; if that already
+exists, they go in `.claude/settings.local.json` instead (which Claude Code merges with your
+settings), so there is no manual step. If both already exist, init leaves a note and you
+merge the three hooks from this `settings.snippet.json` by hand. Then open the repo in Claude
+Code, trust the workspace, and run `/hooks` to confirm the three hooks are registered.
 
 The hook commands call a bare `swe-harness`, so it must be on PATH (which `cargo install`
 handles). If a hook can't find it, use the absolute path to the binary instead.
