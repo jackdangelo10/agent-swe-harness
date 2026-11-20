@@ -1,0 +1,172 @@
+//! Claude Code hook handlers: the live enforcement surface wrapped around the agent.
+//!
+//! Each handler reads the hook's JSON payload from stdin and speaks the Claude Code hook
+//! protocol back on stdout (or stderr with a non-zero exit), so the harness intercepts the
+//! agent in real time rather than waiting to be run. The three events form the enforcement
+//! loop: `post-edit` catches cheap mechanical violations the moment a file is written,
+//! `stop` refuses to let the turn end until the change set is verified, and `session-start`
+//! injects the live rules and gate state every session.
+
+use std::io::Read;
+use std::path::Path;
+
+use anyhow::Result;
+use serde_json::{json, Value};
+
+use crate::check;
+use crate::cli::{HookArgs, HookEvent};
+use crate::commands::verify::{self, Gate};
+use crate::config::HarnessConfig;
+use crate::lang::Language;
+use crate::rules::RuleSet;
+use crate::source::SourceFile;
+
+/// Dispatch a hook event to its handler.
+pub fn run(args: &HookArgs) -> Result<bool> {
+    // Load config and the rule set once; a missing rule set yields defaults, a malformed
+    // one surfaces an error rather than silently reverting.
+    let config = HarnessConfig::load(&args.config)?;
+    let ruleset = RuleSet::load(&args.rules)?;
+    match args.event {
+        HookEvent::PostEdit => post_edit(&config, &ruleset),
+        HookEvent::Stop => stop(&config),
+        HookEvent::SessionStart => session_start(&config),
+    }
+}
+
+/// PostToolUse: check the edited file and feed any blocking violation back to Claude.
+///
+/// Exits with code 2 (feeding stderr to Claude) on a blocking finding so the agent must
+/// fix it before continuing; surfaces flag-tier findings as non-blocking context instead.
+fn post_edit(config: &HarnessConfig, ruleset: &RuleSet) -> Result<bool> {
+    // The payload carries the edited file's absolute path under tool_input.file_path.
+    let payload = read_stdin();
+    let value: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+    let path = match value.get("tool_input").and_then(|t| t.get("file_path")).and_then(Value::as_str) {
+        Some(path) => path,
+        None => return Ok(true),
+    };
+    // Read the just-written file; if it is gone or binary, there is nothing to check.
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(_) => return Ok(true),
+    };
+    let file = SourceFile {
+        path: path.into(),
+        content,
+        language: Language::from_path(Path::new(path)),
+    };
+    // Run only the per-file checks over the edited file.
+    let report = check::evaluate_single(&file, config, ruleset);
+    let blocking: Vec<_> = report.findings.iter().filter(|finding| finding.blocking).collect();
+    // A blocking finding fails the edit: print it to stderr and exit 2 so Claude sees it.
+    if !blocking.is_empty() {
+        eprintln!("swe-harness blocked this edit; fix {path} before continuing:");
+        for finding in &blocking {
+            let location = finding.line.map(|line| format!(":{line}")).unwrap_or_default();
+            eprintln!("  [{}] {path}{location} {}", finding.rule_id, finding.message);
+        }
+        std::process::exit(2);
+    }
+    // Flag-tier findings are advisory at edit time: surface them as context, do not block.
+    let flags: Vec<_> = report.findings.iter().filter(|finding| !finding.blocking).collect();
+    if !flags.is_empty() {
+        let mut note = format!("swe-harness notes {} advisory finding(s) in {path}:\n", flags.len());
+        for finding in &flags {
+            note.push_str(&format!("  [{}] {}\n", finding.rule_id, finding.message));
+        }
+        emit_context("PostToolUse", &note);
+    }
+    Ok(true)
+}
+
+/// Stop: block the turn from ending until the change set has a passing verdict record.
+///
+/// This is the core of the enforcement: an unverified or failed change set blocks the turn
+/// and tells Claude to run the verification swarm. A blocked (ambiguity) or clean/passing
+/// gate lets the turn end, as does the loop-guard when the stop hook is already active.
+fn stop(config: &HarnessConfig) -> Result<bool> {
+    let payload = read_stdin();
+    let value: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+    // Loop guard: if a stop hook is already blocking, never block again.
+    if value.get("stop_hook_active").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(true);
+    }
+    match verify::gate(&config.workspace.dir) {
+        // Nothing to verify, or verification passed: let the turn end.
+        Gate::Clean | Gate::Pass => Ok(true),
+        // An abstraction ambiguity is the user's call: let Claude stop and ask them.
+        Gate::Blocked => Ok(true),
+        // A failed verification is fixable by Claude: keep it working.
+        Gate::Fail => {
+            block_stop(
+                "swe-harness: verification FAILED a principle for the current change. Fix the \
+                 cited violation(s), then run the swe-verify skill again to re-seal the gate \
+                 before finishing.",
+            );
+            Ok(true)
+        }
+        // No record for this change set: force the verification swarm to run.
+        Gate::Missing => {
+            block_stop(
+                "swe-harness: this change set is unverified. Run the swe-verify skill now. It \
+                 fans out one verification agent per engineering principle, judges the change, \
+                 forwards any ambiguity to the user, and seals the verdicts. You may not finish \
+                 until the gate passes.",
+            );
+            Ok(true)
+        }
+    }
+}
+
+/// SessionStart: inject the live rules reminder and current gate state into the session.
+fn session_start(config: &HarnessConfig) -> Result<bool> {
+    let mut context = String::new();
+    // State the enforcement contract up front.
+    context.push_str(
+        "You are operating under the agent-swe-harness. The engineering principles in \
+         CLAUDE.md are enforced, not optional.\n",
+    );
+    context.push_str(
+        "Before finishing any task that changes code, run the swe-verify skill: it dedicates \
+         one verification agent per principle to judge your change, and the Stop gate blocks \
+         you from finishing until the verdicts are sealed and passing.\n",
+    );
+    // Report the current gate so the session knows whether work is already pending.
+    context.push_str(&format!("Current verification gate: {}.\n", verify::gate(&config.workspace.dir).label()));
+    // Surface any open brief ambiguities that block implementation.
+    let open = check::briefs::check(&config.workspace.dir);
+    if !open.is_empty() {
+        context.push_str(&format!(
+            "There are {} open brief ambiguit(ies) awaiting the user's decision; do not \
+             implement past them.\n",
+            open.len()
+        ));
+    }
+    emit_context("SessionStart", &context);
+    Ok(true)
+}
+
+/// Read all of stdin into a string, tolerating an empty or closed stream.
+fn read_stdin() -> String {
+    let mut buffer = String::new();
+    let _ = std::io::stdin().read_to_string(&mut buffer);
+    buffer
+}
+
+/// Print a `decision: block` object that stops the turn and tells Claude why.
+fn block_stop(reason: &str) {
+    let output = json!({ "decision": "block", "reason": reason });
+    println!("{output}");
+}
+
+/// Print a `hookSpecificOutput.additionalContext` object injecting non-blocking context.
+fn emit_context(event: &str, context: &str) {
+    let output = json!({
+        "hookSpecificOutput": {
+            "hookEventName": event,
+            "additionalContext": context,
+        }
+    });
+    println!("{output}");
+}

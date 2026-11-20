@@ -94,6 +94,45 @@ system). Enforcement built into any one agent's native hooks will not port.
 
 Adding a fourth agent later is one adapter, not a rewrite.
 
+### 3.4 Live enforcement loop (Claude Code): the verification swarm
+
+The deterministic CLI is necessary but not sufficient — a linter you have to remember to
+run is advice, not a harness. The harness's point is to **force** Claude to spend agents
+and tokens verifying its own work before it is allowed to finish. On Claude Code this is
+realized with three hooks plus one skill (`adapters/claude-code/`), all driven by the same
+`swe-harness` binary:
+
+- **`PostToolUse` hook** (`swe-harness hook post-edit`) — the moment Claude edits a file,
+  the edited file is checked; a blocking violation exits non-zero so Claude must fix it
+  before continuing. Cheap, mechanical, immediate.
+- **`Stop` hook** (`swe-harness hook stop`) — the core gate. It refuses to let Claude end
+  its turn while the current change set is **unverified** or has a **failed** verification,
+  and tells Claude to run the verification swarm. A sealed-passing record, a clean tree, or
+  an abstraction ambiguity awaiting the user all release the gate. A `stop_hook_active`
+  loop guard prevents double-blocking.
+- **`swe-verify` skill** — the swarm. When the Stop gate blocks, Claude fans out **one
+  dedicated verification agent per engineering principle** (reuse, abstraction, structure,
+  typing, comments, errors, naming, tests, deps, extensibility, registry, docs-sync). Each
+  agent judges the change and returns a `pass` / `fail` / `blocked` verdict with evidence.
+  `fail` sends Claude back to fix; `blocked` (abstraction ambiguity) is forwarded to the
+  user with options and tradeoffs; all-`pass` seals the gate. **Each dimension runs on the
+  cheapest model that can make its judgment** — mechanical checklist dimensions on Haiku,
+  reasoning dimensions (reuse, extensibility, registry) on Sonnet, the hardest abstraction
+  call on Opus (9 / 3 / 1). Spending frontier tokens to check for emojis is exactly the
+  waste the harness exists to prevent.
+- **`SessionStart` hook** (`swe-harness hook session-start`) — injects the live rules
+  reminder, the current gate state, and any open brief ambiguities every session.
+
+The gate keys on an FNV-1a fingerprint of the uncommitted change set (`git diff HEAD` plus
+untracked file contents, excluding the harness's own verdict records so sealing does not
+invalidate itself). Any further edit changes the fingerprint and re-arms the gate, so a
+sealed verdict always reflects the exact state it judged. Verdict records live under
+`ai_workspace/verification/` (gitignored, per-working-tree).
+
+**Honest limit:** this channels the honest path and makes skipping verification impossible;
+it cannot stop an agent that fabricates verdicts. It makes doing the work the path of least
+resistance, not a theorem.
+
 ---
 
 ## 4. Rule catalog
@@ -270,8 +309,9 @@ are deliberate: `file_length` and `dir_file_count` are **flag**, never block —
 
 Agent-agnostic, language-aware, one binary. Commands:
 
-- `swe-harness init` — scaffold `harness.config.yaml`, `ai_workspace/`, git hook, and the
-  generated rules docs.
+- `swe-harness init` — scaffold `harness.config.toml`, the canonical rules, `ai_workspace/`,
+  the reviewer, and the generated rules docs. (It prints a hint to install the git hook and
+  the live Claude Code layer rather than writing them; see §12.)
 - `swe-harness check [paths…]` — run all applicable rules; exit non-zero on any Tier-A
   violation or unjustified Tier-B. JSON output for adapters, human output for terminals.
 - `swe-harness plan <task>` — open/append a brief in `ai_workspace/briefs/` and set the
@@ -281,10 +321,17 @@ Agent-agnostic, language-aware, one binary. Commands:
 - `swe-harness score` — print the scorecard (§11).
 - `swe-harness rules compile` — regenerate `CLAUDE.md` / `AGENTS.md` / Antigravity rules
   from the canonical set.
+- `swe-harness hook <post-edit|stop|session-start>` — the Claude Code hook handlers that
+  make enforcement live (§3.4). Each reads the hook's JSON payload on stdin and speaks the
+  hook protocol back.
+- `swe-harness verify <fingerprint|changed|status|seal>` — the verification gate (§3.4):
+  fingerprint the change set, list changed files, read the gate status, or seal the swarm's
+  per-principle verdicts (JSON on stdin) into a record.
 
-Internally the CLI shells to the real per-language tools (table in §4.3) plus
-cross-language ones (`jscpd` for duplication, `madge`/`import-linter` for cycles, a custom
-line/folder/emoji/comment checker), and normalizes their output into one tiered report.
+Internally, `check` implements every deterministic rule in Rust (duplication via normalized
+logical-line windows, import cycles via Tarjan SCC, and the file/folder/emoji/comment/error
+checks) with no external dependencies; the separate `lint` command (ADR-0004) shells to the
+per-language tools in §4.3 and normalizes their output into the same tiered report.
 
 ---
 
@@ -397,14 +444,22 @@ change. This is how we prove the harness earns its friction.
 - **Phase 4 — Judgment + portability. [done]** Agent-agnostic reviewer (`reviewer/REVIEW.md`)
   plus a Claude Code `harness-reviewer` subagent; Codex and Antigravity adapters (both read
   the generated `AGENTS.md`).
+- **Phase 5 — Live enforcement. [done]** The hooks that wrap Claude Code (§3.4): `hook`
+  (post-edit / stop / session-start) and `verify` (fingerprint / changed / status / seal)
+  commands, plus the `swe-verify` skill that fans out one verification agent per principle.
+  The Stop gate forces verification before a turn can end.
+- **Duplication. [done]** `duplication` (law-of-3) now has a dedicated checker: normalized
+  logical-line windows, flagged on the third recurrence above the token threshold.
 
 ### Not yet implemented (next)
 
 Declared in `rules/rules.toml` but without a dedicated checker yet, so currently enforced
-only by the reviewer or not at all: `duplication` (law-of-3), `dead_code`, `docstring_sync`,
+only by the verification swarm or the reviewer: `dead_code`, `docstring_sync`,
 `filename_symbol`, `magic_values`, `body_comments` density, `tests_for_logic`,
-`feature_boundaries`. Also pending: a `swe-harness init` scaffolder and per-directory config
-overrides for monorepos. These are the natural next increment.
+`feature_boundaries`. Also pending: `swe-harness init` scaffolding the Claude Code hooks and
+the `swe-verify` skill (today it scaffolds config/rules/workspace/docs but the live layer is
+installed by hand), and per-directory config overrides for monorepos. These are the natural
+next increment.
 
 ---
 

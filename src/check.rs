@@ -7,6 +7,7 @@
 
 pub mod briefs;
 pub mod dir_file_count;
+pub mod duplication;
 pub mod emojis;
 pub mod file_length;
 pub mod imports;
@@ -81,12 +82,12 @@ pub struct Report {
 /// Returns `Ok(true)` when there are no blocking findings, `Ok(false)` otherwise.
 pub fn run(args: &CheckArgs) -> Result<bool> {
     // Load the project config and the canonical rule set (defaults if either is absent).
-    let config = HarnessConfig::load(&args.config)?;
-    let ruleset = RuleSet::load(&args.rules).unwrap_or_default();
+    let config = HarnessConfig::load(&args.scan.config)?;
+    let ruleset = RuleSet::load(&args.rules)?;
     // Gather the source once, evaluate it, and render the report.
-    let walk = source::gather(&args.paths, &config);
+    let walk = source::gather(&args.scan.paths, &config);
     let report = evaluate(&walk, &config, &ruleset);
-    report::print(&report, args.format)?;
+    report::print(&report, args.scan.format)?;
     Ok(report.blocking == 0)
 }
 
@@ -101,15 +102,7 @@ pub fn evaluate(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleSet) 
 
     // Per-file checks, with this file's justifications applied to flag findings.
     for file in &walk.files {
-        let allows = pragma::allowed_rules(&file.content);
-        let path = file.path.as_path();
-        collect(&mut findings, &mut allowed, path, workspace::check(path, config), Tier::Block, config, ruleset, &allows);
-        collect(&mut findings, &mut allowed, path, emojis::check(&file.content), Tier::Block, config, ruleset, &allows);
-        collect(&mut findings, &mut allowed, path, file_length::check(&file.content, config), Tier::Flag, config, ruleset, &allows);
-        collect(&mut findings, &mut allowed, path, swallowed_errors::check(&file.content, file.language), Tier::Block, config, ruleset, &allows);
-        if let Some(language) = file.language {
-            collect(&mut findings, &mut allowed, path, module_blurb::check(&file.content, language), Tier::Block, config, ruleset, &allows);
-        }
+        evaluate_file(file, config, ruleset, &mut findings, &mut allowed);
     }
 
     // Directory-level checks.
@@ -122,6 +115,11 @@ pub fn evaluate(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleSet) 
         collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Block, config, ruleset, &no_allows);
     }
 
+    // Cross-file check: duplicated logic (the law of 3), reported per duplicated region.
+    for located in duplication::check(&walk.files, config) {
+        collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Flag, config, ruleset, &no_allows);
+    }
+
     // Plan-time gate: task briefs with unresolved ambiguities block clean implementation.
     for located in briefs::check(&config.workspace.dir) {
         collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Flag, config, ruleset, &no_allows);
@@ -131,6 +129,46 @@ pub fn evaluate(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleSet) 
     let blocking = findings.iter().filter(|finding| finding.blocking).count();
     let flagged = findings.iter().filter(|finding| finding.tier == "flag").count();
     Report { findings, blocking, flagged, allowed }
+}
+
+/// Evaluate a single file against the per-file checks, returning its tiered report.
+///
+/// Used by the PostToolUse hook to check only the file Claude just edited, so edit-time
+/// feedback stays fast and scoped. Cross-file checks (imports, briefs, directory fan-out)
+/// are deliberately excluded here; they belong to a full `evaluate`.
+pub fn evaluate_single(file: &source::SourceFile, config: &HarnessConfig, ruleset: &RuleSet) -> Report {
+    let mut findings: Vec<Finding> = Vec::new();
+    let mut allowed: usize = 0;
+    // Run the per-file checks over just this file.
+    evaluate_file(file, config, ruleset, &mut findings, &mut allowed);
+    // Tally into a report, mirroring `evaluate`.
+    let blocking = findings.iter().filter(|finding| finding.blocking).count();
+    let flagged = findings.iter().filter(|finding| finding.tier == "flag").count();
+    Report { findings, blocking, flagged, allowed }
+}
+
+/// Run every per-file check over one file, appending findings and counting allowances.
+///
+/// Shared by the whole-tree `evaluate` loop and the single-file `evaluate_single`, so the
+/// set of per-file checks has exactly one definition.
+fn evaluate_file(
+    file: &source::SourceFile,
+    config: &HarnessConfig,
+    ruleset: &RuleSet,
+    findings: &mut Vec<Finding>,
+    allowed: &mut usize,
+) {
+    // This file's justification pragmas, applied to its flag-tier findings.
+    let allows = pragma::allowed_rules(&file.content);
+    let path = file.path.as_path();
+    // Each check runs with its default tier; config may override it in `collect`.
+    collect(findings, allowed, path, workspace::check(path, config), Tier::Block, config, ruleset, &allows);
+    collect(findings, allowed, path, emojis::check(&file.content), Tier::Block, config, ruleset, &allows);
+    collect(findings, allowed, path, file_length::check(&file.content, config), Tier::Flag, config, ruleset, &allows);
+    collect(findings, allowed, path, swallowed_errors::check(&file.content, file.language), Tier::Block, config, ruleset, &allows);
+    if let Some(language) = file.language {
+        collect(findings, allowed, path, module_blurb::check(&file.content, language), Tier::Block, config, ruleset, &allows);
+    }
 }
 
 /// Resolve each raw finding's tier, apply justifications, and push survivors onto `out`.

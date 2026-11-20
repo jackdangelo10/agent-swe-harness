@@ -51,9 +51,9 @@ const LINTERS: &[Linter] = &[
 
 /// Run the applicable linters and report their findings.
 pub fn run(args: &LintArgs) -> Result<bool> {
-    let config = HarnessConfig::load(&args.config)?;
+    let config = HarnessConfig::load(&args.scan.config)?;
     // Determine which languages are present, to gate language-marked linters.
-    let walk = source::gather(&args.paths, &config);
+    let walk = source::gather(&args.scan.paths, &config);
     let present: BTreeSet<Language> = walk.files.iter().filter_map(|file| file.language).collect();
 
     let mut findings: Vec<Finding> = Vec::new();
@@ -83,7 +83,7 @@ pub fn run(args: &LintArgs) -> Result<bool> {
     // External lint findings are flags: informative, never blocking.
     let flagged = findings.len();
     let report = Report { findings, blocking: 0, flagged, allowed: 0 };
-    report::print(&report, args.format)?;
+    report::print(&report, args.scan.format)?;
     Ok(true)
 }
 

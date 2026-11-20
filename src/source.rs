@@ -85,5 +85,7 @@ pub fn is_ignored(path: &Path, config: &HarnessConfig) -> bool {
     // Prune the transient workspace subdirectories.
     let workspace = &config.workspace.dir;
     let text = path.to_string_lossy();
-    text.contains(&format!("{workspace}/scratch")) || text.contains(&format!("{workspace}/history"))
+    text.contains(&format!("{workspace}/scratch"))
+        || text.contains(&format!("{workspace}/history"))
+        || text.contains(&format!("{workspace}/verification"))
 }

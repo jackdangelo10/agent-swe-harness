@@ -37,6 +37,8 @@ fn main() -> ExitCode {
         Command::Rules(args) => match args.command {
             RulesCommand::Compile(compile_args) => rules::compile::run(&compile_args),
         },
+        Command::Hook(args) => commands::hook::run(&args),
+        Command::Verify(args) => commands::verify::run(&args),
     };
     // Report any error, then choose the exit code from the outcome.
     match outcome {

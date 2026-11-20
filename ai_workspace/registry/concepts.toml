@@ -102,3 +102,31 @@ name = "Scorecard"
 kind = "metrics"
 location = "DESIGN.md#11 (planned)"
 purpose = "Tracks harness health over repo growth (duplication, file length, type coverage, justification rate, ADRs per change)."
+
+[[concept]]
+name = "HookHandler"
+kind = "integration"
+location = "src/commands/hook.rs"
+purpose = "The swe-harness binary speaking the Claude Code hook protocol (post-edit, stop, session-start), so enforcement is live inside the agent loop rather than run on demand."
+invariants = ["reads the hook JSON payload on stdin", "the Stop handler never blocks twice in a row (stop_hook_active loop guard)"]
+
+[[concept]]
+name = "VerificationGate"
+kind = "mechanism"
+location = "src/commands/verify.rs"
+purpose = "Forces verification before a turn ends: fingerprints the uncommitted change set and holds a sealed per-principle verdict record that the Stop hook reads to allow or block finishing."
+invariants = ["keyed to the working-tree fingerprint", "any edit re-arms the gate", "verdict records are gitignored and excluded from the fingerprint so sealing never invalidates itself"]
+
+[[concept]]
+name = "Verdict"
+kind = "enum"
+location = "src/commands/verify.rs"
+purpose = "The judgment a verification agent or the gate assigns: pass, fail, or blocked (an ambiguity that is the user's call)."
+invariants = ["the overall verdict is the worst of the per-principle verdicts"]
+
+[[concept]]
+name = "VerificationSwarm"
+kind = "process"
+location = "adapters/claude-code/skills/swe-verify/SKILL.md"
+purpose = "Fans out one dedicated verification agent per engineering principle to judge a change, each on a cost-appropriate model, then seals the verdicts into the VerificationGate."
+invariants = ["one agent per principle", "mechanical dimensions run cheap, judgment dimensions escalate", "abstraction ambiguity is forwarded to the user, never guessed"]

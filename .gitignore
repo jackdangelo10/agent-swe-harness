@@ -10,7 +10,9 @@
 # ai_workspace: the agent's scratch and memory.
 # Durable records are committed (adr/, briefs/, registry/, README.md) so a fresh
 # clone keeps the decision history and concept map. Transient work is local-only:
-#   scratch/  — brainstorming, art packs, screenshots, throwaway notes
-#   history/  — task handoffs and inter-agent records
+#   scratch/       — brainstorming, art packs, screenshots, throwaway notes
+#   history/       — task handoffs and inter-agent records
+#   verification/  — per-change-set verdict records (keyed to the working tree)
 ai_workspace/scratch/
 ai_workspace/history/
+ai_workspace/verification/

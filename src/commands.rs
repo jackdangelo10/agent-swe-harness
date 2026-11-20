@@ -5,8 +5,10 @@
 //! groups the command surface so the root does not sprawl.
 
 pub mod deps;
+pub mod hook;
 pub mod init;
 pub mod lint;
 pub mod plan;
 pub mod registry;
 pub mod score;
+pub mod verify;

@@ -54,14 +54,14 @@ pub struct Scorecard {
 /// Compute and print the scorecard for the configured paths.
 pub fn run(args: &ScoreArgs) -> Result<bool> {
     // Load config and rules, then walk the source once.
-    let config = HarnessConfig::load(&args.config)?;
-    let ruleset = RuleSet::load(&args.rules).unwrap_or_default();
-    let walk = source::gather(&args.paths, &config);
+    let config = HarnessConfig::load(&args.scan.config)?;
+    let ruleset = RuleSet::load(&args.rules)?;
+    let walk = source::gather(&args.scan.paths, &config);
     // Reuse the check evaluation for the finding counts.
     let report = check::evaluate(&walk, &config, &ruleset);
     // Assemble the card from structural and workspace metrics.
     let card = compute(&walk, &report, &config);
-    print_card(&card, args.format)?;
+    print_card(&card, args.scan.format)?;
     Ok(true)
 }
 

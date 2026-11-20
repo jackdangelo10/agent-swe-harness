@@ -82,10 +82,25 @@ pub struct RuleSet {
 
 impl RuleSet {
     /// Load the rule set from `path`.
+    ///
+    /// A missing file is not an error: the defaults apply. A file that exists but cannot be
+    /// read or parsed IS an error and is surfaced, rather than silently falling back to
+    /// defaults and hiding a malformed rule set.
     pub fn load(path: &Path) -> Result<Self> {
-        // Read and parse the canonical TOML.
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("reading rules {}", path.display()))?;
+        // Read the file in one call, so a missing file is distinguished from a real read
+        // error (such as a permission denial) without a time-of-check/time-of-use gap.
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            // Only an absent file falls back to defaults.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            // Any other read error surfaces rather than silently reverting to defaults.
+            Err(error) => {
+                return Err(error).with_context(|| format!("reading rules {}", path.display()));
+            }
+        };
+        // Parse the canonical TOML, surfacing a parse failure.
         let set = toml::from_str(&text)
             .with_context(|| format!("parsing rules {}", path.display()))?;
         Ok(set)

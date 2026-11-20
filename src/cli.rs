@@ -35,6 +35,59 @@ pub enum Command {
     Deps(DepsArgs),
     /// Work with the canonical rule set.
     Rules(RulesArgs),
+    /// Run as a Claude Code hook handler (the live enforcement surface).
+    Hook(HookArgs),
+    /// Drive the verification gate: fingerprint the change set and seal verdicts.
+    Verify(VerifyArgs),
+}
+
+/// Arguments for `swe-harness hook`.
+#[derive(Debug, Args)]
+pub struct HookArgs {
+    /// The hook event this invocation handles.
+    #[command(subcommand)]
+    pub event: HookEvent,
+    /// Path to the project config file.
+    #[arg(long, global = true, default_value = "harness.config.toml")]
+    pub config: PathBuf,
+    /// Path to the canonical rule set, used for effective tiers.
+    #[arg(long, global = true, default_value = "rules/rules.toml")]
+    pub rules: PathBuf,
+}
+
+/// The Claude Code hook events the harness handles.
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum HookEvent {
+    /// PostToolUse on an edit: check the edited file and feed violations back to Claude.
+    PostEdit,
+    /// Stop: block the turn from ending until the change set is verified.
+    Stop,
+    /// SessionStart: inject the live rules and gate state into the session.
+    SessionStart,
+}
+
+/// Arguments for `swe-harness verify`.
+#[derive(Debug, Args)]
+pub struct VerifyArgs {
+    /// The verify subcommand to run.
+    #[command(subcommand)]
+    pub command: VerifyCommand,
+    /// Path to the project config file.
+    #[arg(long, global = true, default_value = "harness.config.toml")]
+    pub config: PathBuf,
+}
+
+/// Subcommands under `swe-harness verify`.
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum VerifyCommand {
+    /// Print the fingerprint of the current uncommitted change set.
+    Fingerprint,
+    /// List the files in the current uncommitted change set.
+    Changed,
+    /// Print the gate status (clean, pass, fail, blocked, or unverified).
+    Status,
+    /// Read per-principle verdicts as JSON on stdin and seal a verdict record.
+    Seal,
 }
 
 /// Arguments for `swe-harness init`.
@@ -45,10 +98,13 @@ pub struct InitArgs {
     pub dir: PathBuf,
 }
 
-/// Arguments for `swe-harness check`.
+/// Shared scan arguments: what to walk, how to render, and which config to load.
+///
+/// Flattened into every command that walks the source tree (`check`, `score`, `lint`), so
+/// the paths/format/config trio has a single definition instead of one copy per command.
 #[derive(Debug, Args)]
-pub struct CheckArgs {
-    /// Paths to check; defaults to the current directory.
+pub struct ScanArgs {
+    /// Paths to scan; defaults to the current directory.
     #[arg(default_value = ".")]
     pub paths: Vec<PathBuf>,
     /// Output format for the report.
@@ -57,6 +113,14 @@ pub struct CheckArgs {
     /// Path to the project config file.
     #[arg(long, default_value = "harness.config.toml")]
     pub config: PathBuf,
+}
+
+/// Arguments for `swe-harness check`.
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    /// What to scan, how to render, and which config to load.
+    #[command(flatten)]
+    pub scan: ScanArgs,
     /// Path to the canonical rule set, used for effective tiers.
     #[arg(long, default_value = "rules/rules.toml")]
     pub rules: PathBuf,
@@ -65,15 +129,9 @@ pub struct CheckArgs {
 /// Arguments for `swe-harness score`.
 #[derive(Debug, Args)]
 pub struct ScoreArgs {
-    /// Paths to score; defaults to the current directory.
-    #[arg(default_value = ".")]
-    pub paths: Vec<PathBuf>,
-    /// Output format for the scorecard.
-    #[arg(long, value_enum, default_value = "text")]
-    pub format: OutputFormat,
-    /// Path to the project config file.
-    #[arg(long, default_value = "harness.config.toml")]
-    pub config: PathBuf,
+    /// What to scan, how to render, and which config to load.
+    #[command(flatten)]
+    pub scan: ScanArgs,
     /// Path to the canonical rule set, used for effective tiers.
     #[arg(long, default_value = "rules/rules.toml")]
     pub rules: PathBuf,
@@ -82,15 +140,9 @@ pub struct ScoreArgs {
 /// Arguments for `swe-harness lint`.
 #[derive(Debug, Args)]
 pub struct LintArgs {
-    /// Paths to lint; defaults to the current directory.
-    #[arg(default_value = ".")]
-    pub paths: Vec<PathBuf>,
-    /// Output format for the findings.
-    #[arg(long, value_enum, default_value = "text")]
-    pub format: OutputFormat,
-    /// Path to the project config file.
-    #[arg(long, default_value = "harness.config.toml")]
-    pub config: PathBuf,
+    /// What to scan, how to render, and which config to load.
+    #[command(flatten)]
+    pub scan: ScanArgs,
 }
 
 /// Arguments for `swe-harness plan`.

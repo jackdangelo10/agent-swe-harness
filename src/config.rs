@@ -77,6 +77,9 @@ pub struct RuleSettings {
     /// Overridden sibling-file limit for `dir_file_count`.
     #[serde(default)]
     pub max_files: Option<usize>,
+    /// Overridden token threshold for `duplication`.
+    #[serde(default)]
+    pub min_tokens: Option<usize>,
 }
 
 impl HarnessConfig {
