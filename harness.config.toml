@@ -125,6 +125,37 @@ tier = "flag"
 # Judgment-only: handled by the reviewer subagent, never by a linter.
 tier = "judgment"
 
+# --- Verification swarm sizing ----------------------------------------------
+# How swe-verify sizes its agent fan-out to the change. The point is that
+# verification cost should scale with the change: a one-line fix should not
+# launch the same swarm as a new subsystem.
+
+[verify]
+# Hard cap on verification agents for one change (the full per-principle fan-out).
+max_agents = 13
+# Most agents running at once. A small per-review budget keeps cost predictable.
+concurrency = 4
+# A change at or under BOTH thresholds is "small": one agent judges every
+# dimension instead of fanning out.
+small_change_files = 2
+small_change_lines = 40
+# A change over EITHER of these is "large": the full per-principle fan-out.
+large_change_files = 8
+large_change_lines = 400
+# When the deterministic `swe-harness check` passes clean, the dimensions it
+# already covers (comments, file_size, structure, errors, reuse) are confirmed,
+# so the swarm does not spend an agent re-judging them.
+skip_deterministically_confirmed = true
+
+[verify.models]
+# Model per dimension. Spend tokens in proportion to judgment: mechanical
+# dimensions on haiku, reasoning on sonnet, the hardest abstraction call on opus.
+abstraction = "opus"
+reuse = "sonnet"
+extensibility = "sonnet"
+registry = "sonnet"
+# Any dimension not listed defaults to haiku.
+
 # --- Advisory (knowledge capture) -------------------------------------------
 
 [rules.glossary_capture]

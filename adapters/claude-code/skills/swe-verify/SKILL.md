@@ -24,12 +24,53 @@ concern. If it is empty, there is nothing to verify — stop. Otherwise read eac
 in full, and run `git diff HEAD -- <those files>` for the specific changes, before fanning
 out, so your agent prompts carry real context.
 
-## 2. Fan out one agent per principle — on the right model
+## 2. Size the verification to the change
 
-Spawn ONE verification subagent per dimension below, in parallel — a single message with
-one Agent call per dimension. Give each agent: the list of changed files, the diff, and its
-dimension's rubric. Tell each agent to read what it needs and return ONLY a strict JSON
-object, nothing else:
+Verification cost must scale with the change — a one-line fix must not launch the same swarm
+as a new subsystem. Decide the fan-out before spawning anything.
+
+First, read the optional `[verify]` table in `harness.config.toml` (use these defaults if it
+is absent): `small_change_files = 2`, `small_change_lines = 40`, `large_change_files = 8`,
+`large_change_lines = 400`, `concurrency = 4`, `max_agents = 13`,
+`skip_deterministically_confirmed = true`, and a `[verify.models]` table of per-dimension
+model overrides (default `abstraction=opus`, `reuse/extensibility/registry=sonnet`, the rest
+`haiku`).
+
+Then run the deterministic checker once — it is free and already proves the mechanical rules:
+
+```
+swe-harness check .
+```
+
+Measure the change from `git diff HEAD --stat -- <changed files>` (file count and line count),
+and choose:
+
+- **Small** (≤ `small_change_files` files AND ≤ `small_change_lines` lines): **one** agent
+  judges every dimension in a single pass. No fan-out.
+- **Large** (> `large_change_files` files OR > `large_change_lines` lines, or a new
+  module/subsystem): the **full per-principle fan-out**, one agent per dimension.
+- **Medium** (anything between): cluster the dimensions into ~3–5 agents (abstraction+reuse;
+  structure+file_size+naming; typing+errors; comments+docs_sync; tests+deps+extensibility+
+  registry), scaling the count to the change.
+
+Two rules cut the cost further, always:
+- **Skip what the deterministic check confirmed.** If `swe-harness check` passed clean and
+  `skip_deterministically_confirmed` is true, the dimensions it covers — `comments`,
+  `file_size`, `structure`, `errors`, `reuse` — are already proven. Do not spend an agent
+  re-judging them; in the single-agent and clustered cases, fold only a one-line confirmation
+  into the agent's rubric. Spend agents on the judgment dimensions the checker cannot decide:
+  `abstraction`, `typing` (depth/escape-hatches), `naming` (intent), `tests`, `deps`,
+  `extensibility`, `registry`, `docs_sync`.
+- **Never exceed `concurrency` agents at once**, nor `max_agents` total. If the fan-out is
+  larger than `concurrency`, run it in waves.
+
+## 3. Fan out — on the right model
+
+Spawn the agents you decided on, in parallel up to the concurrency cap, each with the changed
+files, the diff, and its rubric. Pass each dimension's configured `model` (mechanical → haiku,
+reasoning → sonnet, the hardest abstraction call → opus; never put every agent on a frontier
+model). For the single-agent (small-change) case, give that one agent every dimension's rubric
+and have it return one JSON object per dimension. Each agent returns ONLY strict JSON:
 
 ```json
 {"id": "<dimension>", "verdict": "pass" | "fail" | "blocked", "evidence": "<1-2 concrete sentences citing file:line>"}
@@ -40,14 +81,7 @@ object, nothing else:
 - `blocked` — a genuine abstraction/design ambiguity that is the USER's call, not the
   agent's (only the abstraction-related dimensions may use this).
 
-**Spend tokens in proportion to judgment.** Pass the listed `model` to each Agent call.
-Most dimensions are a mechanical checklist and run on `haiku`; a few need real reasoning and
-run on `sonnet`; only the hardest abstraction call runs on `opus`. Do not put every agent on
-a frontier model — that is the waste this harness exists to prevent. If a dimension's
-deterministic checker (`swe-harness check`) already passed clean, its agent is confirming,
-not hunting, so the cheap model is correct.
-
-| id | model | what the agent judges |
+| id | default model | what the agent judges |
 |----|-------|-----------------------|
 | `abstraction` | `opus` | The right abstraction; not over- or under-engineered. May return `blocked`. |
 | `reuse` | `sonnet` | Law of 3 / no duplicated logic; an existing shape reused where one fits. |
@@ -58,15 +92,12 @@ not hunting, so the cheap model is correct.
 | `typing` | `haiku` | Strong typing everywhere the language allows; no `any`/`Any`/`interface{}` escape hatches. |
 | `comments` | `haiku` | Module blurb, per-function/class docs, procedural body comments; no emojis, no prose. |
 | `errors` | `haiku` | No swallowed errors; every error handled or propagated. |
-| `naming` | `haiku` | Filenames match their primary symbol; names reveal intent. |
+| `naming` | `haiku` | A file with one dominant class/type is named after it; feature-named files (Python, GDScript without `class_name`) need only a name that reveals the feature. |
 | `tests` | `haiku` | New non-trivial logic ships with colocated tests. |
 | `deps` | `haiku` | Any new/upgraded dependency was version-checked against the network, not memory. |
 | `docs_sync` | `haiku` | Docs and module blurbs updated to match the changed behavior. |
 
-Cost profile: 9 × `haiku`, 3 × `sonnet`, 1 × `opus` — the mechanical majority stays cheap,
-the judgment few get reasoning, the one architectural call gets depth.
-
-## 3. Act on the verdicts
+## 4. Act on the verdicts
 
 - Any `fail`: fix the cited violations yourself, then re-run this skill from step 1 (the
   fingerprint will have changed, so the gate needs a fresh record anyway).
@@ -76,7 +107,7 @@ the judgment few get reasoning, the one architectural call gets depth.
   `blocked`, which lets you stop and wait for the user rather than plow ahead.
 - All `pass`: seal and finish.
 
-## 4. Seal the verdicts
+## 5. Seal the verdicts
 
 Collect every agent's JSON object into a JSON array and pipe it to `seal`:
 

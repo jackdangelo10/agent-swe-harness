@@ -84,8 +84,8 @@ title = "Filename matches its primary symbol"
 tier = "block"
 surface = "edit"
 languages = ["*"]
-statement = "A file's name matches the primary class, type, or feature it defines, in the language's casing convention."
-rationale = "To find the code that does X, a reader must be able to predict the path."
+statement = "A file that declares one dominant public class or type is named after it, in the language's casing convention (a TypeScript class, a Rust type, a GDScript file with a class_name). Files named by feature with no single declared symbol - a Python module, a GDScript file without class_name - are exempt: they need only a name that reveals the feature, not a matching symbol."
+rationale = "To find the code that does X, a reader must be able to predict the path. But not every language has a one-symbol-per-file convention, and forcing a class_name onto feature-named GDScript or Python files invents symbols just to satisfy the rule."
 
 [[rule]]
 id = "transient_workspace"
