@@ -1,0 +1,11 @@
+//! The leaf CLI command handlers.
+//!
+//! Each submodule implements one `swe-harness` subcommand end to end. The core modules
+//! (`check`, `rules`, `source`, `config`, `lang`, `report`) stay at the crate root; this
+//! groups the command surface so the root does not sprawl.
+
+pub mod deps;
+pub mod lint;
+pub mod plan;
+pub mod registry;
+pub mod score;

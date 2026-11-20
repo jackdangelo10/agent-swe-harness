@@ -5,6 +5,7 @@
 //! tiered report. Checks themselves are pure and tier-agnostic; this module owns tier
 //! resolution, justification, and the verdict.
 
+pub mod briefs;
 pub mod dir_file_count;
 pub mod emojis;
 pub mod file_length;
@@ -15,7 +16,7 @@ pub mod swallowed_errors;
 pub mod workspace;
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde::Serialize;
@@ -34,6 +35,15 @@ pub struct RawFinding {
     pub line: Option<usize>,
     /// A human-readable description of the violation.
     pub message: String,
+}
+
+/// A raw finding bound to the file it belongs to, used by whole-repo checks that are not
+/// tied to the per-file loop (import cycles, brief ambiguities).
+pub struct Located {
+    /// The file the finding is in.
+    pub path: PathBuf,
+    /// The violation.
+    pub finding: RawFinding,
 }
 
 /// A violation with its resolved tier and location, ready to report.
@@ -110,6 +120,11 @@ pub fn evaluate(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleSet) 
     // Cross-file checks: import cycles, reported on each file in the cycle.
     for located in imports::check(&walk.files) {
         collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Block, config, ruleset, &no_allows);
+    }
+
+    // Plan-time gate: task briefs with unresolved ambiguities block clean implementation.
+    for located in briefs::check(&config.workspace.dir) {
+        collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Flag, config, ruleset, &no_allows);
     }
 
     // Tally the findings into the report.

@@ -6,19 +6,11 @@
 //! detection there would be a false positive.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::check::RawFinding;
+use crate::check::{Located, RawFinding};
 use crate::lang::Language;
 use crate::source::SourceFile;
-
-/// A finding bound to the file it belongs to.
-pub struct Located {
-    /// The file the finding is in.
-    pub path: PathBuf,
-    /// The violation.
-    pub finding: RawFinding,
-}
 
 /// Build the import graph over `files` and report every import cycle.
 pub fn check(files: &[SourceFile]) -> Vec<Located> {
@@ -275,6 +267,7 @@ impl Tarjan<'_> {
 mod tests {
     use super::*;
     use crate::lang::Language;
+    use std::path::PathBuf;
 
     /// Build a source file fixture at `path` with the given content.
     fn file(path: &str, content: &str) -> SourceFile {

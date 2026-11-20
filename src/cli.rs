@@ -25,6 +25,12 @@ pub enum Command {
     Score(ScoreArgs),
     /// Run the installed external linters for the repo's languages.
     Lint(LintArgs),
+    /// Author task briefs and report their ambiguity state.
+    Plan(PlanArgs),
+    /// Inspect and validate the concept registry.
+    Registry(RegistryArgs),
+    /// Report a package's latest version from its registry.
+    Deps(DepsArgs),
     /// Work with the canonical rule set.
     Rules(RulesArgs),
 }
@@ -75,6 +81,85 @@ pub struct LintArgs {
     /// Path to the project config file.
     #[arg(long, default_value = "harness.config.toml")]
     pub config: PathBuf,
+}
+
+/// Arguments for `swe-harness plan`.
+#[derive(Debug, Args)]
+pub struct PlanArgs {
+    /// The plan subcommand to run.
+    #[command(subcommand)]
+    pub command: PlanCommand,
+    /// Path to the project config file.
+    #[arg(long, global = true, default_value = "harness.config.toml")]
+    pub config: PathBuf,
+}
+
+/// Subcommands under `swe-harness plan`.
+#[derive(Debug, Subcommand)]
+pub enum PlanCommand {
+    /// Create a new dated brief from the template.
+    New(PlanNewArgs),
+    /// List briefs and whether each has an open ambiguity.
+    Status,
+}
+
+/// Arguments for `swe-harness plan new`.
+#[derive(Debug, Args)]
+pub struct PlanNewArgs {
+    /// A short slug or title for the brief.
+    pub slug: String,
+}
+
+/// Arguments for `swe-harness registry`.
+#[derive(Debug, Args)]
+pub struct RegistryArgs {
+    /// The registry subcommand to run.
+    #[command(subcommand)]
+    pub command: RegistryCommand,
+    /// Path to the project config file.
+    #[arg(long, global = true, default_value = "harness.config.toml")]
+    pub config: PathBuf,
+}
+
+/// Subcommands under `swe-harness registry`.
+#[derive(Debug, Clone, Copy, Subcommand)]
+pub enum RegistryCommand {
+    /// List the concepts in the registry.
+    List,
+    /// Verify that each concept's concrete location still exists.
+    Check,
+}
+
+/// Arguments for `swe-harness deps`.
+#[derive(Debug, Args)]
+pub struct DepsArgs {
+    /// The package ecosystem to query.
+    #[arg(value_enum)]
+    pub ecosystem: Ecosystem,
+    /// The package name to look up.
+    pub package: String,
+}
+
+/// A package ecosystem the `deps` command can query.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Ecosystem {
+    /// Rust crates on crates.io.
+    Crates,
+    /// npm packages on the npm registry.
+    Npm,
+    /// Python packages on PyPI.
+    Pypi,
+}
+
+impl Ecosystem {
+    /// A short label for display.
+    pub fn label(self) -> &'static str {
+        match self {
+            Ecosystem::Crates => "crates.io",
+            Ecosystem::Npm => "npm",
+            Ecosystem::Pypi => "PyPI",
+        }
+    }
 }
 
 /// Arguments for `swe-harness rules`.
