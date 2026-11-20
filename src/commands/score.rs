@@ -113,7 +113,7 @@ fn compute(walk: &Walk, report: &check::Report, config: &HarnessConfig) -> Score
         allowed: report.allowed,
         adrs: markdown_count(&format!("{workspace}/adr"), &["template"]),
         briefs: markdown_count(&format!("{workspace}/briefs"), &["_template"]),
-        concepts: concept_count(&format!("{workspace}/registry/concepts.toml")),
+        concepts: config.workspace.registry_path().map(|path| concept_count(&path)).unwrap_or(0),
         glossary_entries: markdown_count(glossary, &["readme"]),
     }
 }

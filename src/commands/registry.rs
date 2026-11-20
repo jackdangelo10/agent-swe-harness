@@ -34,7 +34,14 @@ struct Registry {
 /// Dispatch the registry subcommand.
 pub fn run(args: &RegistryArgs) -> Result<bool> {
     let config = HarnessConfig::load(&args.config)?;
-    let path = format!("{}/registry/concepts.toml", config.workspace.dir);
+    // A repo may disable the registry (it indexes concepts elsewhere, or not at all).
+    let path = match config.workspace.registry_path() {
+        Some(path) => path,
+        None => {
+            println!("concept registry is disabled in config");
+            return Ok(true);
+        }
+    };
     let registry = load(&path)?;
     match args.command {
         RegistryCommand::List => {

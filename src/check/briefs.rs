@@ -9,12 +9,11 @@ use std::path::Path;
 
 use crate::check::{Located, RawFinding};
 
-/// Scan the briefs under `workspace` and flag any with an unresolved ambiguity.
-pub fn check(workspace: &str) -> Vec<Located> {
-    let dir = format!("{workspace}/briefs");
+/// Scan the briefs in `dir` and flag any with an unresolved ambiguity.
+pub fn check(dir: &str) -> Vec<Located> {
     let mut located = Vec::new();
     // Read the briefs directory; absence simply means no briefs to check.
-    let entries = match std::fs::read_dir(&dir) {
+    let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(_) => return located,
     };

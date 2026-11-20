@@ -138,7 +138,7 @@ fn session_start(config: &HarnessConfig) -> Result<bool> {
     // Report the current gate so the session knows whether work is already pending.
     context.push_str(&format!("Current verification gate: {}.\n", verify::gate(&config.workspace.dir).label()));
     // Surface any open brief ambiguities that block implementation.
-    let open = check::briefs::check(&config.workspace.dir);
+    let open = config.workspace.briefs_dir().map(|dir| check::briefs::check(&dir)).unwrap_or_default();
     if !open.is_empty() {
         context.push_str(&format!(
             "There are {} open brief ambiguit(ies) awaiting the user's decision; do not \

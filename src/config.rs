@@ -32,6 +32,32 @@ pub struct HarnessConfig {
     /// The ratchet baseline of grandfathered rule hits.
     #[serde(default)]
     pub baseline: BaselineConfig,
+    /// Which files count as code (include/exclude globs).
+    #[serde(default)]
+    pub files: FilesConfig,
+    /// Extra project content compiled into the generated agent docs.
+    #[serde(default)]
+    pub docs: DocsConfig,
+}
+
+/// File-selection settings: which walked files count as code for the checks.
+#[derive(Debug, Default, Deserialize)]
+pub struct FilesConfig {
+    /// Glob patterns to include; empty means every walked file is eligible.
+    #[serde(default)]
+    pub include: Vec<String>,
+    /// Glob patterns to exclude, applied after include (for generated files, vendored code).
+    #[serde(default)]
+    pub exclude: Vec<String>,
+}
+
+/// Settings for the generated agent docs: extra project content to compile in.
+#[derive(Debug, Default, Deserialize)]
+pub struct DocsConfig {
+    /// Markdown files appended verbatim to `CLAUDE.md` and `AGENTS.md`, so the generated file
+    /// can carry project facts and custom sections and fully replace a hand-written one.
+    #[serde(default)]
+    pub append: Vec<String>,
 }
 
 /// Baseline settings: where the grandfathered-hit counts live.
@@ -63,12 +89,44 @@ pub struct WorkspaceConfig {
     /// When true, transient files are allowed outside the workspace.
     #[serde(default)]
     pub allow_transient_outside: bool,
+    /// Override for the briefs directory; `""` disables the brief ambiguity gate.
+    #[serde(default)]
+    pub briefs: Option<String>,
+    /// Override for the concept registry file; `""` disables the registry.
+    #[serde(default)]
+    pub registry: Option<String>,
 }
 
 impl Default for WorkspaceConfig {
-    /// The default workspace: `ai_workspace`, enforced.
+    /// The default workspace: `ai_workspace`, enforced, with the standard sub-paths.
     fn default() -> Self {
-        Self { dir: default_workspace_dir(), allow_transient_outside: false }
+        Self {
+            dir: default_workspace_dir(),
+            allow_transient_outside: false,
+            briefs: None,
+            registry: None,
+        }
+    }
+}
+
+impl WorkspaceConfig {
+    /// The briefs directory, or `None` when the brief ambiguity gate is disabled.
+    pub fn briefs_dir(&self) -> Option<String> {
+        resolve_path(&self.briefs, || format!("{}/briefs", self.dir))
+    }
+
+    /// The concept registry path, or `None` when the registry is disabled.
+    pub fn registry_path(&self) -> Option<String> {
+        resolve_path(&self.registry, || format!("{}/registry/concepts.toml", self.dir))
+    }
+}
+
+/// Resolve an optional path: unset uses the default, `""` disables, else the given value.
+fn resolve_path(configured: &Option<String>, default: impl Fn() -> String) -> Option<String> {
+    match configured {
+        None => Some(default()),
+        Some(value) if value.trim().is_empty() => None,
+        Some(value) => Some(value.clone()),
     }
 }
 
@@ -123,5 +181,34 @@ impl HarnessConfig {
     /// The configured override for a rule id, if the config names it.
     pub fn rule(&self, id: &str) -> Option<&RuleSettings> {
         self.rules.get(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Optional workspace paths resolve: unset -> default, "" -> disabled, value -> value.
+    #[test]
+    fn workspace_paths_resolve_and_disable() {
+        let default = WorkspaceConfig::default();
+        assert_eq!(default.briefs_dir().as_deref(), Some("ai_workspace/briefs"));
+        assert_eq!(default.registry_path().as_deref(), Some("ai_workspace/registry/concepts.toml"));
+        // An empty (or whitespace) override disables the path.
+        let disabled = WorkspaceConfig {
+            briefs: Some(String::new()),
+            registry: Some("  ".to_string()),
+            ..WorkspaceConfig::default()
+        };
+        assert!(disabled.briefs_dir().is_none());
+        assert!(disabled.registry_path().is_none());
+        // A concrete override is used as given, for both paths.
+        let custom = WorkspaceConfig {
+            briefs: Some("plans".to_string()),
+            registry: Some("index.toml".to_string()),
+            ..WorkspaceConfig::default()
+        };
+        assert_eq!(custom.briefs_dir().as_deref(), Some("plans"));
+        assert_eq!(custom.registry_path().as_deref(), Some("index.toml"));
     }
 }

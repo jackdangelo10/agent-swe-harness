@@ -128,8 +128,11 @@ pub fn evaluate_raw(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleS
     }
 
     // Plan-time gate: task briefs with unresolved ambiguities block clean implementation.
-    for located in briefs::check(&config.workspace.dir) {
-        collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Flag, config, ruleset, &no_allows);
+    // Skipped when the repo has disabled the briefs directory (it designs elsewhere).
+    if let Some(briefs_dir) = config.workspace.briefs_dir() {
+        for located in briefs::check(&briefs_dir) {
+            collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Flag, config, ruleset, &no_allows);
+        }
     }
 
     // Tally the findings into the report.

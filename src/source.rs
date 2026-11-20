@@ -44,7 +44,7 @@ pub fn gather(paths: &[PathBuf], config: &HarnessConfig) -> Walk {
             if entry.file_type().is_dir() {
                 // Record directories for directory-level checks.
                 dirs.push(path.to_path_buf());
-            } else if entry.file_type().is_file() {
+            } else if entry.file_type().is_file() && selected(path, config) {
                 // Read as text, skipping anything that is not valid UTF-8.
                 if let Ok(content) = std::fs::read_to_string(path) {
                     files.push(SourceFile {
@@ -57,6 +57,22 @@ pub fn gather(paths: &[PathBuf], config: &HarnessConfig) -> Walk {
         }
     }
     Walk { files, dirs }
+}
+
+/// Whether a file passes the configured include/exclude globs.
+///
+/// With no `include` globs, every walked file is eligible; `exclude` globs then drop
+/// generated or vendored files. Paths are matched forward-slash separated and without a
+/// leading `./`, so patterns like `src/**` and `**/*.gen.ts` behave as written.
+fn selected(path: &Path, config: &HarnessConfig) -> bool {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let relative = normalized.strip_prefix("./").unwrap_or(&normalized);
+    let files = &config.files;
+    // An empty include list means every file is eligible; otherwise one must match.
+    let included = files.include.is_empty() || files.include.iter().any(|glob| crate::glob::matches(glob, relative));
+    // An exclude match drops the file regardless of include.
+    let excluded = files.exclude.iter().any(|glob| crate::glob::matches(glob, relative));
+    included && !excluded
 }
 
 /// Whether `path` is inside a directory the harness should not descend into.
@@ -89,4 +105,23 @@ pub fn is_ignored(path: &Path, config: &HarnessConfig) -> bool {
     text.contains(&format!("{workspace}/scratch"))
         || text.contains(&format!("{workspace}/history"))
         || text.contains(&format!("{workspace}/verification"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// include/exclude globs select which walked files count as code.
+    #[test]
+    fn globs_select_files() {
+        let mut config = HarnessConfig::default();
+        // An exclude glob drops generated files; everything else is still eligible.
+        config.files.exclude = vec!["gen/**".to_string()];
+        assert!(selected(Path::new("./src/a.rs"), &config));
+        assert!(!selected(Path::new("./gen/b.rs"), &config));
+        // With an include list, only matching files are eligible.
+        config.files.include = vec!["src/**".to_string()];
+        assert!(selected(Path::new("src/a.rs"), &config));
+        assert!(!selected(Path::new("tests/a.rs"), &config));
+    }
 }

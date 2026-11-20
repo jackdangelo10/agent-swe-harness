@@ -16,6 +16,23 @@ languages = ["typescript", "python", "rust", "go", "gdscript"]
 # Transient agent output must live under this directory, nowhere else.
 dir = "ai_workspace"
 allow_transient_outside = false
+# briefs and registry default to {dir}/briefs and {dir}/registry/concepts.toml. Set either
+# to "" to disable it, for a repo that designs in conversation or indexes concepts elsewhere.
+# briefs = "ai_workspace/briefs"
+# registry = "ai_workspace/registry/concepts.toml"
+
+# [files]
+# Which files count as code. `include` globs restrict the set (empty = every walked file);
+# `exclude` globs then drop generated or vendored files. Matched forward-slash separated,
+# with `*` within a segment and `**` across directories.
+# include = ["src/**", "scripts/**"]
+# exclude = ["**/*.gen.*", "vendor/**", "addons/**"]
+
+# [docs]
+# Markdown files appended verbatim to the generated CLAUDE.md / AGENTS.md, so the generated
+# file can carry project facts (where things live, how to run tests) and custom sections,
+# and fully replace a hand-written one.
+# append = ["docs/project-facts.md"]
 
 [baseline]
 # The ratchet: per-rule, per-file counts of grandfathered hits that may only shrink.

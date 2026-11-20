@@ -7,6 +7,7 @@ mod check;
 mod cli;
 mod commands;
 mod config;
+mod glob;
 mod lang;
 mod report;
 mod rules;

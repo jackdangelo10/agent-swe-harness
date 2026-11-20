@@ -101,9 +101,54 @@ fn render(set: &RuleSet, config: &HarnessConfig, target: Target) -> String {
     });
     out.push_str("\n## Advisory (knowledge capture)\n\n");
     render_section(&mut out, set, config, |_rule, tier| tier == Tier::Advisory);
+    // Project-defined content: facts and custom sections (config `[docs] append`) that let
+    // the generated doc fully replace a hand-written one.
+    out.push_str(&project_sections(config));
     // Footer naming the target this doc was generated for.
     out.push_str(&format!("\n<!-- generated for {} -->\n", target.label()));
     out
+}
+
+/// Read and concatenate the project's extra doc sections, verbatim, under their own content.
+///
+/// Each file in config `[docs] append` is included as-is (the repo structures its own
+/// headings). A file that cannot be read is reported rather than silently skipped.
+fn project_sections(config: &HarnessConfig) -> String {
+    let mut out = String::new();
+    for path in &config.docs.append {
+        match std::fs::read_to_string(path) {
+            Ok(content) => {
+                out.push('\n');
+                out.push_str(content.trim_end());
+                out.push('\n');
+            }
+            Err(error) => eprintln!("swe-harness: could not read doc section {path}: {error}"),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// project_sections appends each readable doc file verbatim and skips a missing one.
+    #[test]
+    fn project_sections_appends_and_skips_missing() {
+        let dir = std::env::temp_dir().join(format!("swe-compile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let file = dir.join("facts.md");
+        std::fs::write(&file, "## Facts\nrun: just test\n").expect("write");
+        let mut config = HarnessConfig::default();
+        // A readable file is appended verbatim.
+        config.docs.append = vec![file.to_str().unwrap().to_string()];
+        let out = project_sections(&config);
+        assert!(out.contains("## Facts") && out.contains("run: just test"));
+        // A missing file is reported and skipped, producing nothing.
+        config.docs.append = vec![dir.join("nope.md").to_str().unwrap().to_string()];
+        assert_eq!(project_sections(&config), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// The generated-file header and tier legend, shared by every target.

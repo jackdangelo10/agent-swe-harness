@@ -320,6 +320,13 @@ require_hints = true
 The live file at the repo root is the authority; the above is illustrative. Tier choices
 are deliberate: `file_length` and `dir_file_count` are **flag**, never block — see §10.
 
+Config also adapts the harness to a repo's own shape: **`[files]` `include`/`exclude`** globs
+(`*` within a segment, `**` across directories) say which walked files count as code, so
+generated or vendored files are left out; **`[workspace]` `briefs`/`registry`** override those
+paths or disable either with `""` (for a repo that designs in conversation); and **`[docs]`
+`append`** compiles Markdown files verbatim into `CLAUDE.md`/`AGENTS.md`, so the generated doc
+carries project facts and custom sections and fully replaces a hand-written one.
+
 ---
 
 ## 6. The validator CLI (`swe-harness`)

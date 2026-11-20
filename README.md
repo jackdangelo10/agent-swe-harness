@@ -93,6 +93,16 @@ Justify a flag with a `harness:allow <rule_id> reason=...` comment in the file.
 TypeScript/JavaScript, Python, Rust, Go, and GDScript (Godot). After `init`, set the active
 set in `harness.config.toml`, e.g. `languages = ["gdscript"]` for a Godot project.
 
+## Adapting to a repo
+
+`harness.config.toml` lets the harness fit a repo's own shape (see DESIGN.md §5):
+
+- `[files] include/exclude` — globs for which files count as code (leave out generated/vendored).
+- `[workspace] briefs/registry` — override those paths, or set either to `""` to disable it.
+- `[docs] append` — Markdown files compiled verbatim into `CLAUDE.md`/`AGENTS.md`, so the
+  generated file can carry project facts and fully replace a hand-written one.
+- `[baseline]`, `[verify]`, `[rules.*]` — the ratchet, swarm sizing/models, and per-rule tiers.
+
 ## Status
 
 Phases 0–5 are implemented and the harness passes its own rules (`check .` is clean,
