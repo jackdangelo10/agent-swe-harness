@@ -95,7 +95,7 @@ fn compute(walk: &Walk, report: &check::Report, config: &HarnessConfig) -> Score
         .unwrap_or(0);
 
     let files = walk.files.len();
-    let mean_file_lines = if files == 0 { 0 } else { total_lines / files };
+    let mean_file_lines = total_lines.checked_div(files).unwrap_or(0);
     let workspace = config.workspace.dir.as_str();
     let glossary = config.glossary.as_ref().map(|g| g.dir.as_str()).unwrap_or("docs/glossary");
 

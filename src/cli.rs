@@ -23,6 +23,8 @@ pub enum Command {
     Check(CheckArgs),
     /// Print the harness scorecard for the given paths.
     Score(ScoreArgs),
+    /// Run the installed external linters for the repo's languages.
+    Lint(LintArgs),
     /// Work with the canonical rule set.
     Rules(RulesArgs),
 }
@@ -59,6 +61,20 @@ pub struct ScoreArgs {
     /// Path to the canonical rule set, used for effective tiers.
     #[arg(long, default_value = "rules/rules.toml")]
     pub rules: PathBuf,
+}
+
+/// Arguments for `swe-harness lint`.
+#[derive(Debug, Args)]
+pub struct LintArgs {
+    /// Paths to lint; defaults to the current directory.
+    #[arg(default_value = ".")]
+    pub paths: Vec<PathBuf>,
+    /// Output format for the findings.
+    #[arg(long, value_enum, default_value = "text")]
+    pub format: OutputFormat,
+    /// Path to the project config file.
+    #[arg(long, default_value = "harness.config.toml")]
+    pub config: PathBuf,
 }
 
 /// Arguments for `swe-harness rules`.

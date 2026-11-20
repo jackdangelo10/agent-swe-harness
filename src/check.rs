@@ -93,23 +93,23 @@ pub fn evaluate(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleSet) 
     for file in &walk.files {
         let allows = pragma::allowed_rules(&file.content);
         let path = file.path.as_path();
-        collect(&mut findings, &mut allowed, path, workspace::check(path, &config), Tier::Block, &config, &ruleset, &allows);
-        collect(&mut findings, &mut allowed, path, emojis::check(&file.content), Tier::Block, &config, &ruleset, &allows);
-        collect(&mut findings, &mut allowed, path, file_length::check(&file.content, &config), Tier::Flag, &config, &ruleset, &allows);
-        collect(&mut findings, &mut allowed, path, swallowed_errors::check(&file.content, file.language), Tier::Block, &config, &ruleset, &allows);
+        collect(&mut findings, &mut allowed, path, workspace::check(path, config), Tier::Block, config, ruleset, &allows);
+        collect(&mut findings, &mut allowed, path, emojis::check(&file.content), Tier::Block, config, ruleset, &allows);
+        collect(&mut findings, &mut allowed, path, file_length::check(&file.content, config), Tier::Flag, config, ruleset, &allows);
+        collect(&mut findings, &mut allowed, path, swallowed_errors::check(&file.content, file.language), Tier::Block, config, ruleset, &allows);
         if let Some(language) = file.language {
-            collect(&mut findings, &mut allowed, path, module_blurb::check(&file.content, language), Tier::Block, &config, &ruleset, &allows);
+            collect(&mut findings, &mut allowed, path, module_blurb::check(&file.content, language), Tier::Block, config, ruleset, &allows);
         }
     }
 
     // Directory-level checks.
     for dir in &walk.dirs {
-        collect(&mut findings, &mut allowed, dir, dir_file_count::check(dir, &config), Tier::Flag, &config, &ruleset, &no_allows);
+        collect(&mut findings, &mut allowed, dir, dir_file_count::check(dir, config), Tier::Flag, config, ruleset, &no_allows);
     }
 
     // Cross-file checks: import cycles, reported on each file in the cycle.
     for located in imports::check(&walk.files) {
-        collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Block, &config, &ruleset, &no_allows);
+        collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Block, config, ruleset, &no_allows);
     }
 
     // Tally the findings into the report.

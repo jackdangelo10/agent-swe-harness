@@ -3,7 +3,7 @@
 use std::path::Path;
 
 /// A source language the harness understands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Language {
     /// TypeScript or JavaScript.
     TypeScript,

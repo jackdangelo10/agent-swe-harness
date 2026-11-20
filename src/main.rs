@@ -7,6 +7,7 @@ mod check;
 mod cli;
 mod config;
 mod lang;
+mod lint;
 mod report;
 mod rules;
 mod score;
@@ -29,6 +30,7 @@ fn main() -> ExitCode {
     let outcome = match cli.command {
         Command::Check(args) => check::run(&args),
         Command::Score(args) => score::run(&args),
+        Command::Lint(args) => lint::run(&args),
         Command::Rules(args) => match args.command {
             RulesCommand::Compile(compile_args) => rules::compile::run(&compile_args),
         },
