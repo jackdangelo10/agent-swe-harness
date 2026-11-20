@@ -16,12 +16,13 @@ change set.
 
 ```
 swe-harness verify changed
-swe-harness verify fingerprint
 ```
 
-`verify changed` lists the files in the current uncommitted change set. If it is empty,
-there is nothing to verify — stop. Otherwise read the full diff with `git diff HEAD` and
-read each changed file in full before fanning out, so your agent prompts carry real context.
+`verify changed` lists exactly the files the agent has edited this session — the gate is
+scoped to these, not the whole uncommitted tree, so pre-existing dirty files are not your
+concern. If it is empty, there is nothing to verify — stop. Otherwise read each listed file
+in full, and run `git diff HEAD -- <those files>` for the specific changes, before fanning
+out, so your agent prompts carry real context.
 
 ## 2. Fan out one agent per principle — on the right model
 

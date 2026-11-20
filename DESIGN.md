@@ -123,11 +123,14 @@ realized with three hooks plus one skill (`adapters/claude-code/`), all driven b
 - **`SessionStart` hook** (`swe-harness hook session-start`) — injects the live rules
   reminder, the current gate state, and any open brief ambiguities every session.
 
-The gate keys on an FNV-1a fingerprint of the uncommitted change set (`git diff HEAD` plus
-untracked file contents, excluding the harness's own verdict records so sealing does not
-invalidate itself). Any further edit changes the fingerprint and re-arms the gate, so a
-sealed verdict always reflects the exact state it judged. Verdict records live under
-`ai_workspace/verification/` (gitignored, per-working-tree).
+The change set is scoped to the files the agent actually edited: the `PostToolUse` hook
+records each edited path into a ledger (`ai_workspace/verification/touched.txt`), and the
+gate keys on an FNV-1a fingerprint of those files' current contents — not the whole
+uncommitted tree. This matters: pre-existing dirty files and tool-written scaffolding (such
+as `swe-harness init`'s own output, which is written by the CLI, not an `Edit`/`Write`) never
+enter the gate. Any further edit changes the fingerprint and re-arms the gate; a passing seal
+clears the ledger so the next edits start a fresh change set. The ledger and verdict records
+live under `ai_workspace/verification/` (gitignored, per-working-tree).
 
 **Honest limit:** this channels the honest path and makes skipping verification impossible;
 it cannot stop an agent that fabricates verdicts. It makes doing the work the path of least

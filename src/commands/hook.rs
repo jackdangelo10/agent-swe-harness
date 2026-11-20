@@ -56,6 +56,9 @@ fn post_edit(config: &HarnessConfig, ruleset: &RuleSet) -> Result<bool> {
         content,
         language: Language::from_path(Path::new(path)),
     };
+    // Record the edit so the verification gate scopes to what the agent actually changed,
+    // not the whole uncommitted tree.
+    verify::record_touched(&config.workspace.dir, path)?;
     // Run only the per-file checks over the edited file.
     let report = check::evaluate_single(&file, config, ruleset);
     let blocking: Vec<_> = report.findings.iter().filter(|finding| finding.blocking).collect();

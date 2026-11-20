@@ -61,9 +61,11 @@ Claude tries to finish the task
 
 ## Scope and limits
 
-- The gate keys on a fingerprint of the uncommitted change set (git diff + untracked files).
-  Any further edit invalidates a sealed record, so verification always reflects the real
-  current state. Verdict records live under `ai_workspace/verification/` (gitignored).
+- The gate is scoped to the files the agent edited this session: the PostToolUse hook records
+  each edited path into a ledger (`ai_workspace/verification/touched.txt`) and the gate keys on
+  a fingerprint of those files, not the whole uncommitted tree — so pre-existing dirty files
+  and `swe-harness init`'s own output never trip it. A passing seal clears the ledger. The
+  ledger and verdict records live under `ai_workspace/verification/` (gitignored).
 - Enforcement channels the honest path; it cannot stop an agent that fabricates verdicts. It
   makes skipping verification impossible and makes doing it the path of least resistance.
 - The git `pre-commit` hook in `../git/` remains the language-agnostic backstop at commit time.

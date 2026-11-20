@@ -1,14 +1,14 @@
-//! The verification gate: fingerprinting the change set and sealing agent verdicts.
+//! The verification gate: sealing agent verdicts over the change set.
 //!
 //! The harness forces Claude to spend dedicated verification agents on every change. This
-//! module is the bookkeeping behind that: it fingerprints the current uncommitted change
-//! set, stores the per-principle verdicts the agents produce, and reports whether a fresh
-//! passing record exists. The `Stop` hook reads this gate to decide whether Claude may
-//! finish, which is what turns the verification protocol from advice into enforcement.
+//! module owns the verdicts and the gate: it reads the change-set fingerprint from the
+//! `ledger` submodule, stores the per-principle verdicts the agents produce, and reports
+//! whether a fresh passing record exists. The `Stop` hook reads this gate to decide whether
+//! Claude may finish, which is what turns the verification protocol from advice into
+//! enforcement.
 
 use std::io::Read;
 use std::path::PathBuf;
-use std::process::Command as Proc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -17,14 +17,10 @@ use serde::{Deserialize, Serialize};
 use crate::cli::{VerifyArgs, VerifyCommand};
 use crate::config::HarnessConfig;
 
-/// The sentinel fingerprint for a change set with no uncommitted content.
-const CLEAN: &str = "clean";
+mod ledger;
 
-/// The FNV-1a 64-bit offset basis.
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-
-/// The FNV-1a 64-bit prime.
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+pub use ledger::record_touched;
+use ledger::{changed_files, clear_ledger, fingerprint, CLEAN};
 
 /// The judgment a verification agent, or the gate, assigns to a principle or a change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,7 +73,7 @@ pub struct Record {
 /// The gate's reading for the current change set.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Gate {
-    /// No uncommitted changes: nothing to verify.
+    /// No touched files: nothing to verify.
     Clean,
     /// A fresh record passes: Claude may finish.
     Pass,
@@ -104,7 +100,7 @@ impl Gate {
 
 /// Dispatch a `verify` subcommand.
 pub fn run(args: &VerifyArgs) -> Result<bool> {
-    // The workspace directory anchors where verdict records live.
+    // The workspace directory anchors where the ledger and verdict records live.
     let config = HarnessConfig::load(&args.config)?;
     let workspace = config.workspace.dir.as_str();
     match args.command {
@@ -129,28 +125,10 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
     }
 }
 
-/// Fingerprint the current uncommitted change set, excluding the verification records.
-///
-/// Returns the `clean` sentinel when there is nothing uncommitted, so a committed tree
-/// needs no verification, and a content hash otherwise so any further edit invalidates it.
-/// The records under `{workspace}/verification/` are excluded so that sealing a verdict,
-/// which writes a record, does not itself change the fingerprint it just sealed.
-pub fn fingerprint(workspace: &str) -> String {
-    // Collect the change material, then hash it unless the tree is clean.
-    let material = change_material(workspace);
-    if material.trim().is_empty() {
-        // No uncommitted content: the clean sentinel, which needs no verification.
-        CLEAN.to_string()
-    } else {
-        // Any content hashes to a stable fingerprint for this exact state.
-        fnv1a(&material)
-    }
-}
-
 /// Read the gate reading for the current change set under `workspace`.
 pub fn gate(workspace: &str) -> Gate {
     let current = fingerprint(workspace);
-    // A clean tree has nothing to verify.
+    // A clean change set has nothing to verify.
     if current == CLEAN {
         return Gate::Clean;
     }
@@ -181,68 +159,6 @@ fn gate_from_record(record: Option<&Record>, current: &str) -> Gate {
     }
 }
 
-/// List the files in the current uncommitted change set (tracked edits and new files).
-fn changed_files(workspace: &str) -> Vec<String> {
-    let mut files = Vec::new();
-    // Tracked files that differ from HEAD.
-    if let Some(list) = git(&["diff", "--name-only", "HEAD"]) {
-        files.extend(list.lines().map(str::to_string));
-    }
-    // Untracked files that are not ignored.
-    if let Some(list) = git(&["ls-files", "--others", "--exclude-standard"]) {
-        files.extend(list.lines().map(str::to_string));
-    }
-    // The harness's own verdict records are not part of the change under review.
-    files.retain(|path| !is_record_path(workspace, path));
-    files.sort();
-    files.dedup();
-    files
-}
-
-/// Assemble the material whose hash fingerprints the change set.
-///
-/// Combines the diff of tracked files against HEAD with the path and content of every
-/// untracked file, so both edits and new files change the fingerprint. Verdict records
-/// under the workspace are skipped so the gate does not invalidate itself on seal.
-fn change_material(workspace: &str) -> String {
-    let mut material = String::new();
-    // The tracked diff captures edits to committed files.
-    if let Some(diff) = git(&["diff", "HEAD"]) {
-        material.push_str(&diff);
-    }
-    // Untracked files are not in the diff, so fold in their path and content.
-    if let Some(list) = git(&["ls-files", "--others", "--exclude-standard"]) {
-        for path in list.lines() {
-            // Skip the harness's own verdict records.
-            if is_record_path(workspace, path) {
-                continue;
-            }
-            material.push_str(path);
-            if let Ok(content) = std::fs::read_to_string(path) {
-                material.push_str(&content);
-            }
-        }
-    }
-    material
-}
-
-/// Whether `path` is one of the harness's verdict records under the workspace.
-fn is_record_path(workspace: &str, path: &str) -> bool {
-    // Records live under `{workspace}/verification/`; normalize separators for the match.
-    let normalized = path.replace('\\', "/");
-    normalized.starts_with(&format!("{workspace}/verification/"))
-}
-
-/// Run a git command, returning its stdout on success or `None` on any failure.
-fn git(args: &[&str]) -> Option<String> {
-    let output = Proc::new("git").args(args).output().ok()?;
-    if output.status.success() {
-        Some(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        None
-    }
-}
-
 /// Seal the per-principle verdicts read as JSON from stdin into a record.
 ///
 /// Returns `Ok(true)` only when the overall verdict is `pass`, so scripts can branch on it.
@@ -254,21 +170,36 @@ fn seal(workspace: &str) -> Result<bool> {
         .context("reading verdicts from stdin")?;
     let principles: Vec<PrincipleVerdict> =
         serde_json::from_str(&input).context("parsing verdict JSON array")?;
+    // Seal the verdicts into a record and report the overall verdict.
+    let verdict = seal_verdicts(workspace, &principles)?;
+    println!("sealed: {}", verdict.label());
+    Ok(verdict == Verdict::Pass)
+}
+
+/// Seal the given verdicts into a record, clearing the ledger on a pass.
+///
+/// A passing verdict retires the touched files, so the next edits start a fresh change set;
+/// a fail or blocked keeps the ledger, so the fix (or the user's decision) must be
+/// re-verified. Split from `seal` so the record-and-clear policy is testable without stdin.
+fn seal_verdicts(workspace: &str, principles: &[PrincipleVerdict]) -> Result<Verdict> {
     // The overall verdict is the worst of the per-principle verdicts.
-    let verdict = worst_verdict(&principles);
+    let verdict = worst_verdict(principles);
     let record = Record {
         fingerprint: fingerprint(workspace),
         verdict,
         sealed_at: now(),
-        principles,
+        principles: principles.to_vec(),
     };
     // Write the record under the workspace, creating the directory as needed.
     let dir = PathBuf::from(workspace).join("verification");
     std::fs::create_dir_all(&dir).context("creating verification directory")?;
     let text = toml::to_string_pretty(&record).context("serializing verdict record")?;
     std::fs::write(record_path(workspace), text).context("writing verdict record")?;
-    println!("sealed: {}", verdict.label());
-    Ok(verdict == Verdict::Pass)
+    // Retire the ledger only on a pass.
+    if verdict == Verdict::Pass {
+        clear_ledger(workspace)?;
+    }
+    Ok(verdict)
 }
 
 /// Reduce per-principle verdicts to the single worst one: any fail dominates, then blocked.
@@ -301,17 +232,6 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Hash a string with FNV-1a (64-bit) into a stable hex fingerprint.
-fn fnv1a(data: &str) -> String {
-    // Fold each byte into the running hash.
-    let mut hash = FNV_OFFSET;
-    for byte in data.bytes() {
-        hash ^= byte as u64;
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    format!("{hash:016x}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,19 +246,31 @@ mod tests {
         Record { fingerprint: fingerprint.to_string(), verdict, sealed_at: 0, principles: Vec::new() }
     }
 
-    /// The fingerprint hash is stable for equal input and differs for unequal input.
-    #[test]
-    fn fingerprint_is_stable_and_content_sensitive() {
-        assert_eq!(fnv1a("abc"), fnv1a("abc"));
-        assert_ne!(fnv1a("abc"), fnv1a("abd"));
+    /// A unique, freshly created temp directory for a test.
+    fn temp_dir(tag: &str) -> PathBuf {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!("swe-harness-seal-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
     }
 
-    /// Verdict records under the workspace are excluded from the change set.
+    /// A passing seal clears the ledger; a fail keeps it for re-verification.
     #[test]
-    fn record_paths_are_excluded_from_the_change_set() {
-        assert!(is_record_path("ai_workspace", "ai_workspace/verification/latest.toml"));
-        assert!(!is_record_path("ai_workspace", "src/main.rs"));
-        assert!(!is_record_path("ai_workspace", "ai_workspace/briefs/0001.md"));
+    fn seal_clears_ledger_only_on_pass() {
+        let root = temp_dir("clear");
+        let workspace = root.join("ai_workspace");
+        let workspace = workspace.to_str().unwrap();
+        let file = root.join("x.rs");
+        std::fs::write(&file, "x").expect("write");
+        record_touched(workspace, file.to_str().unwrap()).expect("record");
+        // A failing seal keeps the ledger.
+        seal_verdicts(workspace, &[verdict("a", Verdict::Fail)]).expect("seal fail");
+        assert_eq!(changed_files(workspace).len(), 1, "fail keeps the ledger");
+        // A passing seal clears it.
+        seal_verdicts(workspace, &[verdict("a", Verdict::Pass)]).expect("seal pass");
+        assert!(changed_files(workspace).is_empty(), "pass clears the ledger");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The overall verdict is the worst of the per-principle verdicts.
