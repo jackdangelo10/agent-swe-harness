@@ -34,6 +34,24 @@ allow_transient_outside = false
 # and fully replace a hand-written one.
 # append = ["docs/project-facts.md"]
 
+# [[guard.rule]]
+# The PreToolUse command guard: deny or ask before a shell command runs. Rules are tried in
+# order; the first to fire decides. `match` is a regex on the command text (shell-agnostic).
+# The guard fails closed: an invalid pattern, or a staged-path check that cannot run because
+# git is unavailable, denies the command rather than letting it through.
+#   action              = "deny" | "ask"
+#   match               = regex matched against the command
+#   reason              = shown to the agent when the rule fires
+#   unless_env          = { VAR = "1" }  # skip the rule when every listed var matches (escape hatch)
+#   staged              = ["**/*.pem"]   # fire only if a staged-for-commit file matches a glob
+#   commit_msg_requires = "JIRA-\\d+"    # fire if the commit -m message lacks this regex
+# Example: never commit a private key.
+# [[guard.rule]]
+# action = "deny"
+# match  = "git commit"
+# staged = ["**/*.pem", "**/*.key"]
+# reason = "refusing to commit a private key"
+
 [baseline]
 # The ratchet: per-rule, per-file counts of grandfathered hits that may only shrink.
 # Committed. Run 'swe-harness baseline update' to freeze today's hits on adoption, and

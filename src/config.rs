@@ -38,6 +38,49 @@ pub struct HarnessConfig {
     /// Extra project content compiled into the generated agent docs.
     #[serde(default)]
     pub docs: DocsConfig,
+    /// The PreToolUse command guard rules.
+    #[serde(default)]
+    pub guard: GuardConfig,
+}
+
+/// The command guard: deny/ask rules evaluated before a shell command runs.
+#[derive(Debug, Default, Deserialize)]
+pub struct GuardConfig {
+    /// The guard rules, from the `[[guard.rule]]` array-of-tables, in priority order.
+    #[serde(default)]
+    pub rule: Vec<GuardRule>,
+}
+
+/// One command-guard rule: a command pattern plus what to do and when.
+#[derive(Debug, Deserialize)]
+pub struct GuardRule {
+    /// Deny the command outright, or ask the user to confirm it.
+    pub action: GuardAction,
+    /// A regular expression matched against the shell command text.
+    #[serde(rename = "match")]
+    pub pattern: String,
+    /// The reason shown to the agent (and the user) when the rule fires.
+    #[serde(default)]
+    pub reason: String,
+    /// Skip the rule when every listed environment variable holds the given value.
+    #[serde(default)]
+    pub unless_env: BTreeMap<String, String>,
+    /// Fire only when a file staged for commit matches one of these globs.
+    #[serde(default)]
+    pub staged: Vec<String>,
+    /// Fire when the command's commit message (`-m`) does not match this regex.
+    #[serde(default)]
+    pub commit_msg_requires: Option<String>,
+}
+
+/// What a guard rule does when it fires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GuardAction {
+    /// Block the command.
+    Deny,
+    /// Ask the user to confirm the command.
+    Ask,
 }
 
 /// File-selection settings: which walked files count as code for the checks.

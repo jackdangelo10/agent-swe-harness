@@ -6,11 +6,14 @@ harness around the agent.
 
 ## What gets installed
 
-- **`settings.snippet.json`** — three hooks, merged into `.claude/settings.json`:
+- **`settings.snippet.json`** — four hooks, merged into `.claude/settings.json`:
   - **`PostToolUse`** (on `Edit`/`Write`/`MultiEdit`) → runs `swe-harness hook post-edit`,
     which checks the file Claude just edited. A blocking violation (emoji, missing module
     blurb, swallowed error, …) exits non-zero and feeds the reason back so Claude must fix it
     before continuing. Flag-tier findings are surfaced as non-blocking context.
+  - **`PreToolUse`** (on `Bash`) → runs `swe-harness hook pre-tool-use`, the command guard:
+    before a shell command runs, the `[[guard.rule]]` deny/ask rules can block it or ask the
+    user, with a reason. A no-op when no guard rules are configured.
   - **`Stop`** → runs `swe-harness hook stop`. This is the core of the enforcement: it refuses
     to let Claude end its turn while the current change set is unverified or has a failed
     verification. It tells Claude to run the `swe-verify` skill. A loop guard
@@ -34,7 +37,7 @@ cargo install --git <harness-repo-url>   # one-time: puts `swe-harness` on PATH
 cd /path/to/your-repo && swe-harness init .
 ```
 
-`init` writes the three hooks, `.claude/skills/swe-verify/`, and
+`init` writes the four hooks, `.claude/skills/swe-verify/`, and
 `.claude/agents/harness-reviewer.md`, and appends the transient paths to `.gitignore`. It
 never clobbers: on a fresh repo the hooks become `.claude/settings.json`; if that file already
 exists, the hooks are **merged** into it, keeping your own hooks and settings, and a re-run

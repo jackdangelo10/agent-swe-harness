@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 /// The hooks the harness installs: (event, optional matcher, command).
 const HARNESS_HOOKS: &[(&str, Option<&str>, &str)] = &[
     ("PostToolUse", Some("Edit|Write|MultiEdit"), "swe-harness hook post-edit"),
+    ("PreToolUse", Some("Bash"), "swe-harness hook pre-tool-use"),
     ("Stop", None, "swe-harness hook stop"),
     ("SessionStart", Some("startup|resume|clear"), "swe-harness hook session-start"),
 ];
@@ -144,6 +145,7 @@ mod tests {
         let value: Value = serde_json::from_str(&text).expect("valid json");
         let hooks = value.get("hooks").and_then(Value::as_object).expect("hooks object");
         assert!(hooks.contains_key("PostToolUse"));
+        assert!(hooks.contains_key("PreToolUse"));
         assert!(hooks.contains_key("Stop"));
         assert!(hooks.contains_key("SessionStart"));
     }
@@ -152,7 +154,7 @@ mod tests {
     #[test]
     fn merge_is_idempotent() {
         let (once, added) = merge("{}").expect("merge");
-        assert_eq!(added, 3);
+        assert_eq!(added, 4);
         let (_twice, again) = merge(&once).expect("re-merge");
         assert_eq!(again, 0, "re-running adds nothing");
     }
@@ -162,7 +164,7 @@ mod tests {
     fn merge_preserves_user_config() {
         let user = r#"{"permissions":{"allow":["Bash"]},"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"my-linter"}]}]}}"#;
         let (merged, added) = merge(user).expect("merge");
-        assert_eq!(added, 3);
+        assert_eq!(added, 4);
         let value: Value = serde_json::from_str(&merged).expect("json");
         // The user's permissions are intact.
         assert!(value.get("permissions").is_some());
@@ -178,7 +180,7 @@ mod tests {
         let user = r#"{"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"my-linter"}]}]}}"#;
         let (merged, _) = merge(user).expect("merge");
         let (removed, count) = remove(&merged).expect("remove");
-        assert_eq!(count, 3);
+        assert_eq!(count, 4);
         let value: Value = serde_json::from_str(&removed).expect("json");
         // The user's linter survives; no harness command remains.
         assert!(!removed.contains("swe-harness hook"));
@@ -197,7 +199,7 @@ mod tests {
     fn remove_prunes_empty_hooks() {
         let (merged, _) = merge("{}").expect("merge");
         let (removed, count) = remove(&merged).expect("remove");
-        assert_eq!(count, 3);
+        assert_eq!(count, 4);
         let value: Value = serde_json::from_str(&removed).expect("json");
         assert!(value.get("hooks").is_none(), "empty hooks object is pruned");
     }

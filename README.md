@@ -78,7 +78,7 @@ swe-harness deps <crates|npm|pypi> <pkg>   # latest version from the registry
 swe-harness rules compile                  # regenerate CLAUDE.md / AGENTS.md
 swe-harness verify status                  # the verification gate's current reading
 swe-harness baseline update                # freeze today's rule hits (the adoption ratchet)
-swe-harness hook <post-edit|stop|session-start>   # the Claude Code hook handlers
+swe-harness hook <post-edit|pre-tool-use|stop|session-start>   # the Claude Code hook handlers
 ```
 
 **Adopting on an existing repo:** run `swe-harness baseline update` once to grandfather the
@@ -101,6 +101,9 @@ set in `harness.config.toml`, e.g. `languages = ["gdscript"]` for a Godot projec
 - `[workspace] briefs/registry` — override those paths, or set either to `""` to disable it.
 - `[docs] append` — Markdown files compiled verbatim into `CLAUDE.md`/`AGENTS.md`, so the
   generated file can carry project facts and fully replace a hand-written one.
+- `[[guard.rule]]` — the PreToolUse command guard: deny/ask on shell commands by regex, with
+  an env escape hatch, staged-path protection ("never commit a `.pem`"), and commit-message
+  requirements.
 - `[baseline]`, `[verify]`, `[rules.*]` — the ratchet, swarm sizing/models, and per-rule tiers.
 
 ## Status

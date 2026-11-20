@@ -102,14 +102,14 @@ and tokens verifying its own work before it is allowed to finish. On Claude Code
 realized with three hooks plus one skill (`adapters/claude-code/`), all driven by the same
 `swe-harness` binary:
 
-- **`PostToolUse` hook** (`swe-harness hook post-edit`) — the moment Claude edits a file,
-  the edited file is checked; a blocking violation exits non-zero so Claude must fix it
-  before continuing. Cheap, mechanical, immediate.
-- **`Stop` hook** (`swe-harness hook stop`) — the core gate. It refuses to let Claude end
-  its turn while the current change set is **unverified** or has a **failed** verification,
-  and tells Claude to run the verification swarm. A sealed-passing record, a clean tree, or
-  an abstraction ambiguity awaiting the user all release the gate. A `stop_hook_active`
-  loop guard prevents double-blocking.
+- **`PostToolUse` hook** (`swe-harness hook post-edit`) — the moment Claude edits a file, the
+  edited file is checked; a blocking violation exits non-zero so Claude must fix it first.
+- **`PreToolUse` hook** (`swe-harness hook pre-tool-use`) — the command guard: before a shell
+  command runs, config `[[guard.rule]]` deny/ask rules (regex on the command, an env escape
+  hatch, staged-path and commit-message conditions) can block it or ask the user, with a reason.
+- **`Stop` hook** (`swe-harness hook stop`) — the core gate. It refuses to let Claude end its
+  turn while the change set is **unverified** or **failed**, telling it to run the swarm; a
+  sealed-passing record, a clean tree, or an ambiguity awaiting the user release it.
 - **`swe-verify` skill** — the swarm. When the Stop gate blocks, Claude fans out **one
   dedicated verification agent per engineering principle** (reuse, abstraction, structure,
   typing, comments, errors, naming, tests, deps, extensibility, registry, docs-sync). Each

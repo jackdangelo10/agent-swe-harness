@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 use crate::check;
 use crate::cli::{HookArgs, HookEvent};
+use crate::commands::guard::{self, Decision};
 use crate::commands::verify::{self, Gate};
 use crate::config::HarnessConfig;
 use crate::lang::Language;
@@ -29,9 +30,46 @@ pub fn run(args: &HookArgs) -> Result<bool> {
     let ruleset = RuleSet::load(&args.rules)?;
     match args.event {
         HookEvent::PostEdit => post_edit(&config, &ruleset),
+        HookEvent::PreToolUse => pre_tool_use(&config),
         HookEvent::Stop => stop(&config),
         HookEvent::SessionStart => session_start(&config),
     }
+}
+
+/// PreToolUse: apply the command guard to a shell command before it runs.
+///
+/// With no guard rules the command is allowed untouched. Otherwise the first matching rule
+/// denies or asks via a `permissionDecision`, with its reason shown to the agent.
+fn pre_tool_use(config: &HarnessConfig) -> Result<bool> {
+    // Nothing to guard when the repo configures no rules.
+    if config.guard.rule.is_empty() {
+        return Ok(true);
+    }
+    let payload = read_stdin();
+    let value: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+    // Only shell commands carry a command string to guard.
+    let command = match value.get("tool_input").and_then(|t| t.get("command")).and_then(Value::as_str) {
+        Some(command) => command,
+        None => return Ok(true),
+    };
+    match guard::evaluate(command, &config.guard) {
+        Decision::Allow => {}
+        Decision::Deny(reason) => emit_permission("deny", &reason),
+        Decision::Ask(reason) => emit_permission("ask", &reason),
+    }
+    Ok(true)
+}
+
+/// Print a PreToolUse `permissionDecision` with its reason.
+fn emit_permission(decision: &str, reason: &str) {
+    let output = json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": decision,
+            "permissionDecisionReason": reason,
+        }
+    });
+    println!("{output}");
 }
 
 /// PostToolUse: check the edited file and feed any blocking violation back to Claude.

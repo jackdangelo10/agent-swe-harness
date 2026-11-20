@@ -7,6 +7,7 @@
 pub mod baseline;
 pub mod claude_settings;
 pub mod deps;
+pub mod guard;
 pub mod hook;
 pub mod init;
 pub mod lint;

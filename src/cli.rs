@@ -93,6 +93,8 @@ pub struct HookArgs {
 pub enum HookEvent {
     /// PostToolUse on an edit: check the edited file and feed violations back to Claude.
     PostEdit,
+    /// PreToolUse on a shell command: apply the command guard (deny/ask rules).
+    PreToolUse,
     /// Stop: block the turn from ending until the change set is verified.
     Stop,
     /// SessionStart: inject the live rules and gate state into the session.
