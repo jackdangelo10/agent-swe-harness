@@ -49,7 +49,7 @@ impl Target {
     fn label(self) -> &'static str {
         match self {
             Target::Claude => "Claude Code",
-            Target::Agents => "Codex",
+            Target::Agents => "Codex and Antigravity",
         }
     }
 }

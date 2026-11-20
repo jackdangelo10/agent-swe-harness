@@ -380,16 +380,31 @@ change. This is how we prove the harness earns its friction.
 
 ---
 
-## 12. Roadmap
+## 12. Roadmap and status
 
-- **Phase 0 — Foundations.** `harness.config.yaml` schema, `ai_workspace/` conventions
-  (README, ADR, registry, brief templates), canonical rule set + `rules compile`.
-- **Phase 1 — Deterministic core.** Tier-A validator (`check`), git pre-commit, Claude
-  Code `PostToolUse` adapter.
-- **Phase 2 — Flaggers.** Tier-B rules (duplication, cycles, dead code, typing, docstring
-  sync) with the justification mechanism + scorecard.
-- **Phase 3 — Plan-time.** `plan` brief + lock, concept registry, `deps` check.
-- **Phase 4 — Judgment + portability.** Reviewer subagent; Codex and Antigravity adapters.
+- **Phase 0 — Foundations. [done]** `harness.config.toml` (TOML, not YAML; ADR-0001),
+  `ai_workspace/` conventions (README, ADR, registry, brief templates), canonical rule set
+  (`rules/rules.toml`) + `rules compile`.
+- **Phase 1 — Deterministic core. [done]** The `swe-harness` CLI (Rust): `check` with the
+  deterministic checks, `rules compile` to `CLAUDE.md`/`AGENTS.md`, git pre-commit, Claude
+  Code `PostToolUse` snippet. The harness passes its own rules.
+- **Phase 2 — Flaggers. [done]** `harness:allow` justification pragma; scorecard (`score`);
+  checks for swallowed errors and import cycles; external linter layer (`lint`) backing the
+  typing rule (ADR-0004 separates `check` from `lint`).
+- **Phase 3 — Plan-time. [done]** `plan` (brief authoring + status), the briefs ambiguity
+  gate (the plan lock is realized by scanning briefs, not a separate file), `registry`
+  (list/check), `deps` (crates.io/npm/PyPI version lookup).
+- **Phase 4 — Judgment + portability. [done]** Agent-agnostic reviewer (`reviewer/REVIEW.md`)
+  plus a Claude Code `harness-reviewer` subagent; Codex and Antigravity adapters (both read
+  the generated `AGENTS.md`).
+
+### Not yet implemented (next)
+
+Declared in `rules/rules.toml` but without a dedicated checker yet, so currently enforced
+only by the reviewer or not at all: `duplication` (law-of-3), `dead_code`, `docstring_sync`,
+`filename_symbol`, `magic_values`, `body_comments` density, `tests_for_logic`,
+`feature_boundaries`. Also pending: a `swe-harness init` scaffolder and per-directory config
+overrides for monorepos. These are the natural next increment.
 
 ---
 

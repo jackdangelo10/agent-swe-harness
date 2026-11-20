@@ -63,4 +63,4 @@ under `ai_workspace/`, never in source, `docs/`, or the repo root.
 
 - **Capture what you learned in the glossary** - *advisory* - After fetching external context to understand a domain concept the user did not know, offer to record it in docs/glossary/<topic>/ as a short entry: what it is, why it mattered here, and the non-obvious part.
 
-<!-- generated for Codex -->
+<!-- generated for Codex and Antigravity -->

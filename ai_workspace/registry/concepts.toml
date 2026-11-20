@@ -93,7 +93,7 @@ invariants = ["reflects the latest brief state"]
 [[concept]]
 name = "ReviewerSubagent"
 kind = "process"
-location = "DESIGN.md#9 (planned)"
+location = "reviewer/REVIEW.md"
 purpose = "Judges tier-judgment rules on a diff and forwards genuine abstraction uncertainty to the user."
 invariants = ["judges only; never auto-refactors"]
 
