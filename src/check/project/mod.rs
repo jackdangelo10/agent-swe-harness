@@ -15,6 +15,8 @@ use crate::config::{BanRule, HarnessConfig, PathRule};
 use crate::rules::Tier;
 use crate::source::SourceFile;
 
+mod scope;
+
 /// Run the project-defined checks over one file (used by the per-file and edit-time paths).
 ///
 /// Code files only, so a file's own patterns in config or docs never match themselves. A
@@ -47,9 +49,10 @@ fn ban_findings(out: &mut Vec<Finding>, file: &SourceFile, path: &str, rule: &Ba
         Some(pattern) => pattern,
         None => return,
     };
-    // Flag every matching line with the rule's reason and tier.
+    // Flag every line whose in-scope region matches (whole line, comment, code, or string).
     for (index, line) in file.content.lines().enumerate() {
-        if pattern.is_match(line) {
+        let regions = scope::scoped_regions(line, rule.scope, file.language);
+        if regions.iter().any(|region| pattern.is_match(region)) {
             out.push(finding(rule.tier, rule_id, file, index + 1, &rule.reason, &rule.pattern));
         }
     }
@@ -247,7 +250,7 @@ fn normalize(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{BanRule, PathRule, ScriptRule, StructureRule};
+    use crate::config::{BanRule, PathRule, ScriptRule, StructureRule, WhereScope};
     use crate::lang::Language;
 
     /// Build a source file fixture.
@@ -268,6 +271,7 @@ mod tests {
             reason: String::new(),
             within: within.iter().map(|s| s.to_string()).collect(),
             not_in: not_in.iter().map(|s| s.to_string()).collect(),
+            scope: WhereScope::Line,
             tier: Tier::Flag,
         }
     }
@@ -353,6 +357,19 @@ mod tests {
         // With a matching allow, it is suppressed.
         let allowed = file("src/a.gd", "## m\n# harness:allow no_print reason=debug build\nprint(\"x\")\n");
         assert!(check(&[allowed], &config).is_empty());
+    }
+
+    /// A ban scoped to code flags a match in code but not one only in a comment.
+    #[test]
+    fn ban_scoped_to_code_ignores_comments() {
+        let mut config = HarnessConfig::default();
+        let mut rule = ban("TODO", &[], &[]);
+        rule.scope = WhereScope::Code;
+        config.check.ban = vec![rule];
+        // A TODO only in a comment is not flagged under `code` scope.
+        assert!(check(&[file("src/a.gd", "## m\nvar x = 1  # TODO later\n")], &config).is_empty());
+        // A TODO in the code portion is flagged.
+        assert_eq!(check(&[file("src/b.gd", "## m\nvar TODO = 1\n")], &config).len(), 1);
     }
 
     /// Project checks skip non-code files, so config/docs never self-match.

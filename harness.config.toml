@@ -60,12 +60,14 @@ allow_transient_outside = false
 
 # [[check.ban]]
 # Flag a regex in the files it applies to. `in`/`not_in` are globs (`*.gd` matches any .gd
-# file; `src/**` matches by directory). `tier` is block or flag (default flag).
+# file; `src/**` matches by directory). `where` limits the match to a part of the line:
+# "line" (default), "comment", "code", or "string" (quoted literals). `tier` is block or flag.
 # id      = "no_print"
 # pattern = "\\bprint\\("        # regex
 # reason  = "use the logger, not print()"
 # in      = ["*.gd"]
 # not_in  = ["**/debug/**"]
+# where   = "code"               # flag print() in code, not where it is mentioned in a comment
 # tier    = "flag"
 
 # [[check.path_rule]]

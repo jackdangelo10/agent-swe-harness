@@ -112,9 +112,27 @@ pub struct BanRule {
     /// File globs exempt from the rule (checked after `in`).
     #[serde(default)]
     pub not_in: Vec<String>,
+    /// Which part of a line the pattern is matched against. (`where` in the TOML.)
+    #[serde(default, rename = "where")]
+    pub scope: WhereScope,
     /// The tier of a match: block or flag.
     #[serde(default = "default_project_tier")]
     pub tier: Tier,
+}
+
+/// Which part of a line a banned pattern is matched against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WhereScope {
+    /// The whole line (the default).
+    #[default]
+    Line,
+    /// Only the comment portion of the line.
+    Comment,
+    /// Only the non-comment (code) portion of the line.
+    Code,
+    /// Only the contents of quoted string literals on the line.
+    String,
 }
 
 /// A path-scoped rule: a pattern allowed only inside, or forbidden inside, given folders.

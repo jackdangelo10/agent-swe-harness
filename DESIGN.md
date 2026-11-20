@@ -322,7 +322,7 @@ paths or disable either with `""`; **`[docs]` `append`** compiles Markdown verba
 generated docs so they carry project facts and replace a hand-written file; **`[[guard.rule]]`**
 is the PreToolUse command guard (§3.4); and the **`[[check.*]]`** project checks let a repo
 express its own checker in config, each with its own tier: `ban` (a banned regex, scoped by
-globs with exemptions), `path_rule` (a pattern allowed only inside / never inside folders),
+globs, exemptions, and line part: comment/code/string), `path_rule` (allowed only in folders),
 `structure` (required files per folder), and `script` (an escape-hatch command whose
 `path:line` output becomes findings). `check --parity <cmd>` confirms the harness matches the
 script it replaces before you retire it.
