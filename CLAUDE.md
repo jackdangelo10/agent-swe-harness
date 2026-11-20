@@ -1,0 +1,66 @@
+<!--
+  GENERATED FILE - do not edit by hand.
+  Compiled from rules/rules.toml by `swe-harness rules compile`.
+  Edit the rule in rules/rules.toml and recompile; hand edits are overwritten.
+-->
+
+# Engineering rules
+
+These rules are enforced by the harness, not merely suggested. Each has a **tier**:
+
+- **block** - a violation rejects the edit or commit.
+- **flag** - a violation is logged and passes only with a recorded justification.
+- **judgment** - no mechanical check; a reviewer judges it and forwards uncertainty to the user.
+- **advisory** - pure guidance; never checked, never blocks.
+
+Tiers and thresholds for this repo are set in `harness.config.toml`.
+
+## Workspace protocol
+
+All transient output - plans, notes, brainstorming, handoffs, generated assets - lives
+under `ai_workspace/`, never in source, `docs/`, or the repo root.
+
+- Before implementing, open a brief in `ai_workspace/briefs/`. List every ambiguity, and
+  do not write implementation code while a brief has open ambiguities - forward those
+  questions to the user with options and tradeoffs.
+- Before inventing a class, type, or paradigm, consult
+  `ai_workspace/registry/concepts.toml`. Exact match -> reuse. Clear gap -> new concept.
+  Near-match -> ambiguous; ask the user, do not guess.
+- On an architectural choice, write an ADR in `ai_workspace/adr/` with the options and
+  tradeoffs considered.
+
+## Edit-time rules (the artifact)
+
+- **No emojis in code or comments** - *block* - Source files contain no emoji or decorative Unicode symbols, in code or in comments.
+- **Module blurb at the top of every file** - *block* - Every source file opens with a concise blurb stating what the module does.
+- **Every function and class is documented** - *block* - Each function and class carries a concise doc in the language's convention (TSDoc, Python docstring, Rust ///, Go doc comment, GDScript ##) stating its parameters and return value.
+- **Procedural body comments** - *flag* - Inside function bodies, one-line or same-line comments give a step-by-step procedural walkthrough of what the code does. Concise and functional, never prose.
+- **Consider splitting long files** - *flag* - A file over the configured line limit (default 500) must be reconsidered for splitting into modules or subfolders by feature.
+- **Nest by feature before a folder sprawls** - *flag* - A directory that reaches the configured sibling limit (default 12) must be reconsidered for nesting into feature subfolders (items/ becomes items/weapons/, items/food/).
+- **Filename matches its primary symbol** - *block* - A file's name matches the primary class, type, or feature it defines, in the language's casing convention.
+- **Transient work lives in ai_workspace/** - *block* - Plans, notes, brainstorming, handoff records, and any other transient agent output are written under ai_workspace/, never in source directories, docs/, or the repo root.
+- **Reuse over reimplementation (law of 3)** - *flag* - Duplicated logic above the configured token threshold is flagged. On the third occurrence of a shape, extract it; before that, judge whether an abstraction is warranted.
+- **No swallowed errors** - *block* - Errors are handled or propagated, never silently swallowed. No bare except, empty catch, or discarded error return.
+- **Remove on replace** - *flag* - Replaced or orphaned code is deleted in the same change, not left beside its replacement.
+- **No import cycles** - *block* - The module import graph is acyclic.
+- **Import the public interface, not internals** - *flag* - A feature imports another feature only through its declared public interface, not its internal files.
+- **No magic numbers or strings** - *flag* - Literal numbers and strings with meaning are named constants with a single canonical definition, not scattered inline.
+- **Docs track behavior** - *flag* - When a function's body changes, its doc and the module blurb are reviewed and updated in the same change if behavior changed.
+- **Tests for new logic, colocated by feature** - *flag* - New non-trivial logic ships with tests, placed with the feature they exercise.
+- **Strong typing everywhere the language allows** - *block* - Code is fully typed under the language's strict checker (tsc --strict, mypy --strict, clippy, go vet/staticcheck, typed GDScript). Escape hatches (any, Any, interface{}) are flagged.
+
+## Plan-time and review rules (the decision)
+
+- **Open a brief before implementing** - *flag* - Before implementation edits, a brief exists in ai_workspace/briefs/ capturing the understanding, open ambiguities, options with tradeoffs, chosen approach, affected concepts, and dependencies.
+- **Forward ambiguity to the user, never guess** - *flag* - Any ambiguity in implementation details, and in particular any uncertainty about a suggested abstraction (introduce one at all, which existing shape to reuse, how to merge look-alikes, how to resolve a registry near-match), is written to the brief's Ambiguities section and forwarded to the user as a question with options and tradeoffs. Implementation stays blocked until it is resolved.
+- **Verify library versions against the network** - *flag* - Before adding or upgrading a dependency, confirm the current and appropriate version and the accurate, up-to-date API usage from the network, not from model memory.
+- **Fetch external context the model lacks** - *flag* - When the user references something that needs external context the model does not fully know (a product, spec, event, or proper noun), check the network before proceeding.
+- **Weigh extensibility and record the decision** - *flag* - Architectural choices (datastore, framework, tooling, module boundaries) are made with explicit consideration of extensibility and scale, and recorded as an ADR in ai_workspace/adr/ with the options and tradeoffs considered.
+- **Consult the concept registry before inventing** - *flag* - Before introducing a new class, type, or paradigm, consult ai_workspace/registry/concepts.toml. An exact match means reuse; a clear gap warrants a new concept; a near-match is ambiguous and is forwarded to the user. New or changed concepts are recorded here once resolved.
+- **Right abstraction (reviewer judgment)** - *judgment* - A new or reshaped abstraction fits the problem, reuses an existing shape where one fits, and does not over-engineer. Judged by the reviewer subagent, which escalates genuine uncertainty to the user rather than deciding.
+
+## Advisory (knowledge capture)
+
+- **Capture what you learned in the glossary** - *advisory* - After fetching external context to understand a domain concept the user did not know, offer to record it in docs/glossary/<topic>/ as a short entry: what it is, why it mattered here, and the non-obvious part.
+
+<!-- generated for Claude Code -->

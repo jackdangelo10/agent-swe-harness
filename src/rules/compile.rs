@@ -1,0 +1,137 @@
+//! Compilation of the canonical rule set into the per-agent docs (CLAUDE.md, AGENTS.md).
+//!
+//! These docs are generated, never hand-edited: that is what keeps the three agents and
+//! the validator from disagreeing about the rules.
+
+use anyhow::{Context, Result};
+
+use crate::cli::CompileArgs;
+use crate::config::HarnessConfig;
+use crate::rules::{Rule, RuleSet, Tier};
+
+/// The static workspace-protocol section, shared by every target.
+const WORKSPACE_PROTOCOL: &str = "\
+## Workspace protocol
+
+All transient output - plans, notes, brainstorming, handoffs, generated assets - lives
+under `ai_workspace/`, never in source, `docs/`, or the repo root.
+
+- Before implementing, open a brief in `ai_workspace/briefs/`. List every ambiguity, and
+  do not write implementation code while a brief has open ambiguities - forward those
+  questions to the user with options and tradeoffs.
+- Before inventing a class, type, or paradigm, consult
+  `ai_workspace/registry/concepts.toml`. Exact match -> reuse. Clear gap -> new concept.
+  Near-match -> ambiguous; ask the user, do not guess.
+- On an architectural choice, write an ADR in `ai_workspace/adr/` with the options and
+  tradeoffs considered.
+
+";
+
+/// Which agent a compiled doc targets.
+#[derive(Debug, Clone, Copy)]
+enum Target {
+    /// Claude Code (`CLAUDE.md`).
+    Claude,
+    /// Codex (`AGENTS.md`).
+    Agents,
+}
+
+impl Target {
+    /// The output filename for this target.
+    fn filename(self) -> &'static str {
+        match self {
+            Target::Claude => "CLAUDE.md",
+            Target::Agents => "AGENTS.md",
+        }
+    }
+
+    /// A human label for the target, used in the generated footer.
+    fn label(self) -> &'static str {
+        match self {
+            Target::Claude => "Claude Code",
+            Target::Agents => "Codex",
+        }
+    }
+}
+
+/// Compile the canonical rule set into every agent doc and write them.
+///
+/// Returns `Ok(true)` on success.
+pub fn run(args: &CompileArgs) -> Result<bool> {
+    // Load the project config (for effective tiers) and the canonical rule set.
+    let config = HarnessConfig::load(&args.config)?;
+    let ruleset = RuleSet::load(&args.rules)?;
+    // Render and write each target's doc.
+    for target in [Target::Claude, Target::Agents] {
+        let document = render(&ruleset, &config, target);
+        std::fs::write(target.filename(), document)
+            .with_context(|| format!("writing {}", target.filename()))?;
+    }
+    println!(
+        "compiled {} rules into CLAUDE.md and AGENTS.md",
+        ruleset.rules.len()
+    );
+    Ok(true)
+}
+
+/// Render the full agent doc for `target` from the rule set and effective tiers.
+fn render(set: &RuleSet, config: &HarnessConfig, target: Target) -> String {
+    let mut out = String::new();
+    // Generated-file header and the tier legend.
+    out.push_str(&header());
+    // The shared workspace protocol.
+    out.push_str(WORKSPACE_PROTOCOL);
+    // The three rule sections, each filtered by surface and tier.
+    out.push_str("## Edit-time rules (the artifact)\n\n");
+    render_section(&mut out, set, config, |rule, tier| {
+        rule.surface == "edit" && tier != Tier::Advisory
+    });
+    out.push_str("\n## Plan-time and review rules (the decision)\n\n");
+    render_section(&mut out, set, config, |rule, tier| {
+        (rule.surface == "plan" || rule.surface == "review") && tier != Tier::Advisory
+    });
+    out.push_str("\n## Advisory (knowledge capture)\n\n");
+    render_section(&mut out, set, config, |_rule, tier| tier == Tier::Advisory);
+    // Footer naming the target this doc was generated for.
+    out.push_str(&format!("\n<!-- generated for {} -->\n", target.label()));
+    out
+}
+
+/// The generated-file header and tier legend, shared by every target.
+fn header() -> String {
+    let mut out = String::new();
+    out.push_str("<!--\n");
+    out.push_str("  GENERATED FILE - do not edit by hand.\n");
+    out.push_str("  Compiled from rules/rules.toml by `swe-harness rules compile`.\n");
+    out.push_str("  Edit the rule in rules/rules.toml and recompile; hand edits are overwritten.\n");
+    out.push_str("-->\n\n");
+    out.push_str("# Engineering rules\n\n");
+    out.push_str("These rules are enforced by the harness, not merely suggested. Each has a **tier**:\n\n");
+    out.push_str("- **block** - a violation rejects the edit or commit.\n");
+    out.push_str("- **flag** - a violation is logged and passes only with a recorded justification.\n");
+    out.push_str("- **judgment** - no mechanical check; a reviewer judges it and forwards uncertainty to the user.\n");
+    out.push_str("- **advisory** - pure guidance; never checked, never blocks.\n\n");
+    out.push_str("Tiers and thresholds for this repo are set in `harness.config.toml`.\n\n");
+    out
+}
+
+/// Append every rule that passes `include`, formatted as a bullet with its effective tier.
+fn render_section<F>(out: &mut String, set: &RuleSet, config: &HarnessConfig, include: F)
+where
+    F: Fn(&Rule, Tier) -> bool,
+{
+    for rule in &set.rules {
+        // Resolve the effective tier for this project.
+        let tier = set.effective_tier(&rule.id, config, rule.tier);
+        // Disabled rules never appear; otherwise apply the section filter.
+        if tier == Tier::Off || !include(rule, tier) {
+            continue;
+        }
+        out.push_str(&format!(
+            "- **{}** - *{}* - {}\n",
+            rule.title,
+            tier.label(),
+            rule.statement
+        ));
+    }
+}

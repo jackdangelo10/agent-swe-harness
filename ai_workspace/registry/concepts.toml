@@ -1,0 +1,104 @@
+# concepts.toml
+#
+# The concept registry: a living index of this repo's core abstractions and where each
+# lives. Consult it before introducing a new class, type, or paradigm.
+#   exact match  -> reuse the existing concept
+#   clear gap    -> a new concept is warranted
+#   near-match   -> ambiguous; forward to the user, do not guess
+# Record a new or changed concept here only after the decision is resolved.
+#
+# Fields: name, kind, location, purpose, implementers (optional), invariants (optional).
+# Seeded with the harness's own design concepts. Locations point at the spec until the
+# code lands, then move to source paths.
+
+schema = 1
+
+[[concept]]
+name = "Rule"
+kind = "data-record"
+location = "rules/rules.toml"
+purpose = "A single enforceable practice, with a statement, rationale, default tier, surface, and languages."
+invariants = ["id is unique", "statement is imperative and checkable"]
+
+[[concept]]
+name = "Tier"
+kind = "enum"
+location = "rules/rules.toml"
+purpose = "What a rule violation does: block (reject), flag (warn + require justification), or judgment (reviewer)."
+invariants = ["exactly one tier per rule per project"]
+
+[[concept]]
+name = "CanonicalRuleSet"
+kind = "source-of-truth"
+location = "rules/rules.toml"
+purpose = "The one place rule text lives; compiles to the per-agent docs (CLAUDE.md, AGENTS.md, Antigravity)."
+invariants = ["agent-facing docs are generated from it, never hand-edited"]
+
+[[concept]]
+name = "HarnessConfig"
+kind = "config"
+location = "harness.config.toml"
+purpose = "Per-project selection of active languages and overrides of rule tiers and thresholds."
+invariants = ["never restates rule text", "keys match Rule ids"]
+
+[[concept]]
+name = "Validator"
+kind = "cli"
+location = "src/ (swe-harness crate)"
+purpose = "The agent-agnostic swe-harness CLI that runs every deterministic rule and emits a tiered report."
+invariants = ["exit non-zero on any blocking finding", "checks are pure; the orchestrator attaches tiers"]
+
+[[concept]]
+name = "Adapter"
+kind = "integration"
+location = "adapters/"
+purpose = "A thin per-agent binding that wires the Validator into that agent's native edit-time hook."
+implementers = ["ClaudeCodePostToolUse", "git-pre-commit"]
+
+[[concept]]
+name = "Brief"
+kind = "record"
+location = "ai_workspace/briefs/"
+purpose = "The plan-time record of a task: understanding, ambiguities, options, chosen approach, affected concepts, dependencies."
+invariants = ["implementation blocked while Ambiguities is non-empty"]
+
+[[concept]]
+name = "ADR"
+kind = "record"
+location = "ai_workspace/adr/"
+purpose = "An architecture decision record: the options and tradeoffs behind a non-trivial choice."
+invariants = ["sequential zero-padded numbering", "status tracks supersession"]
+
+[[concept]]
+name = "ConceptRegistry"
+kind = "source-of-truth"
+location = "ai_workspace/registry/concepts.toml"
+purpose = "This file: the index consulted before inventing a new abstraction, to prevent reimplementation drift."
+invariants = ["an entry exists before its concept is reused by name"]
+
+[[concept]]
+name = "Glossary"
+kind = "knowledge-memory"
+location = "docs/glossary/"
+purpose = "Human-facing record of domain concepts learned while building, split by topic. The advisory counterpart to ConceptRegistry (code memory)."
+invariants = ["one short entry per concept", "never gates a commit"]
+
+[[concept]]
+name = "PlanLock"
+kind = "mechanism"
+location = "DESIGN.md#8 (planned)"
+purpose = "State written by the plan step that lets the edit-time gate flag coding while a brief has open ambiguities."
+invariants = ["reflects the latest brief state"]
+
+[[concept]]
+name = "ReviewerSubagent"
+kind = "process"
+location = "DESIGN.md#9 (planned)"
+purpose = "Judges tier-judgment rules on a diff and forwards genuine abstraction uncertainty to the user."
+invariants = ["judges only; never auto-refactors"]
+
+[[concept]]
+name = "Scorecard"
+kind = "metrics"
+location = "DESIGN.md#11 (planned)"
+purpose = "Tracks harness health over repo growth (duplication, file length, type coverage, justification rate, ADRs per change)."

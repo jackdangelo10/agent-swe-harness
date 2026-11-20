@@ -1,0 +1,258 @@
+# rules/rules.toml
+#
+# The canonical rule set: the single source of truth for every harness rule.
+#
+# `swe-harness rules compile` renders this file into the agent-facing rule docs
+# (CLAUDE.md, AGENTS.md, Antigravity rules), so those docs are GENERATED, never
+# hand-edited, and can never drift from each other or from the validator.
+#
+# harness.config.toml may override a rule's `tier` and thresholds per project; it
+# never restates the statement or rationale below.
+#
+# Fields per rule:
+#   id         stable identifier, matches harness.config.toml keys
+#   title      short human label
+#   tier       default tier: "block" | "flag" | "judgment"
+#   surface    where it fires: "edit" (post-edit/commit) | "plan" | "review"
+#   languages  ["*"] for all, or a subset of the active languages
+#   statement  the rule, imperative and checkable
+#   rationale  why it exists (compiled into the docs so agents see the reason)
+
+schema = 1
+
+# ============================================================================
+# Artifact rules (edit-time)
+# ============================================================================
+
+[[rule]]
+id = "emojis_in_code"
+title = "No emojis in code or comments"
+tier = "block"
+surface = "edit"
+languages = ["*"]
+statement = "Source files contain no emoji or decorative Unicode symbols, in code or in comments."
+rationale = "Comments must be functional. Emojis are noise and churn diffs for no signal."
+
+[[rule]]
+id = "module_blurb"
+title = "Module blurb at the top of every file"
+tier = "block"
+surface = "edit"
+languages = ["*"]
+statement = "Every source file opens with a concise blurb stating what the module does."
+rationale = "A reader must learn a file's purpose from its first lines, not by inference."
+
+[[rule]]
+id = "function_docs"
+title = "Every function and class is documented"
+tier = "block"
+surface = "edit"
+languages = ["*"]
+statement = "Each function and class carries a concise doc in the language's convention (TSDoc, Python docstring, Rust ///, Go doc comment, GDScript ##) stating its parameters and return value."
+rationale = "The contract of a symbol must be readable without reading its body."
+
+[[rule]]
+id = "body_comments"
+title = "Procedural body comments"
+tier = "flag"
+surface = "edit"
+languages = ["*"]
+statement = "Inside function bodies, one-line or same-line comments give a step-by-step procedural walkthrough of what the code does. Concise and functional, never prose."
+rationale = "A maintainer should follow the procedure from the comments alone. Density is flagged; quality is judged by the reviewer."
+
+[[rule]]
+id = "file_length"
+title = "Consider splitting long files"
+tier = "flag"
+surface = "edit"
+languages = ["*"]
+statement = "A file over the configured line limit (default 500) must be reconsidered for splitting into modules or subfolders by feature."
+rationale = "Long files resist comprehension. Flag, never auto-split: a hard cap manufactures artificial fragmentation of genuinely cohesive code."
+
+[[rule]]
+id = "dir_file_count"
+title = "Nest by feature before a folder sprawls"
+tier = "flag"
+surface = "edit"
+languages = ["*"]
+statement = "A directory that reaches the configured sibling limit (default 12) must be reconsidered for nesting into feature subfolders (items/ becomes items/weapons/, items/food/)."
+rationale = "Flat folders with many siblings hide structure. Judge whether a real feature boundary exists before carving one."
+
+[[rule]]
+id = "filename_symbol"
+title = "Filename matches its primary symbol"
+tier = "block"
+surface = "edit"
+languages = ["*"]
+statement = "A file's name matches the primary class, type, or feature it defines, in the language's casing convention."
+rationale = "To find the code that does X, a reader must be able to predict the path."
+
+[[rule]]
+id = "transient_workspace"
+title = "Transient work lives in ai_workspace/"
+tier = "block"
+surface = "edit"
+languages = ["*"]
+statement = "Plans, notes, brainstorming, handoff records, and any other transient agent output are written under ai_workspace/, never in source directories, docs/, or the repo root."
+rationale = "Agent scratch must not bloat the repository. Durable records (ADRs, briefs, registry) are the committed exception, and live under ai_workspace/ too."
+
+[[rule]]
+id = "duplication"
+title = "Reuse over reimplementation (law of 3)"
+tier = "flag"
+surface = "edit"
+languages = ["*"]
+statement = "Duplicated logic above the configured token threshold is flagged. On the third occurrence of a shape, extract it; before that, judge whether an abstraction is warranted."
+rationale = "Reimplementation drifts and loses functional parity. Flag only, never auto-dedup: forced deduplication produces bad abstractions and is the opposite failure."
+
+[[rule]]
+id = "swallowed_errors"
+title = "No swallowed errors"
+tier = "block"
+surface = "edit"
+languages = ["*"]
+statement = "Errors are handled or propagated, never silently swallowed. No bare except, empty catch, or discarded error return."
+rationale = "A swallowed error hides failure and defers the cost to a harder-to-find bug later. Fail loud."
+
+[[rule]]
+id = "dead_code"
+title = "Remove on replace"
+tier = "flag"
+surface = "edit"
+languages = ["*"]
+statement = "Replaced or orphaned code is deleted in the same change, not left beside its replacement."
+rationale = "Leftover code is a leading cause of drift: two implementations diverge and callers split between them."
+
+[[rule]]
+id = "import_cycles"
+title = "No import cycles"
+tier = "block"
+surface = "edit"
+languages = ["*"]
+statement = "The module import graph is acyclic."
+rationale = "Cycles couple features that should be separable and make reasoning and testing order-dependent."
+
+[[rule]]
+id = "feature_boundaries"
+title = "Import the public interface, not internals"
+tier = "flag"
+surface = "edit"
+languages = ["*"]
+statement = "A feature imports another feature only through its declared public interface, not its internal files."
+rationale = "Reaching into internals erodes feature boundaries and spreads the blast radius of a change."
+
+[[rule]]
+id = "magic_values"
+title = "No magic numbers or strings"
+tier = "flag"
+surface = "edit"
+languages = ["*"]
+statement = "Literal numbers and strings with meaning are named constants with a single canonical definition, not scattered inline."
+rationale = "A value defined once is a single source of truth; copies drift and desynchronize."
+
+[[rule]]
+id = "docstring_sync"
+title = "Docs track behavior"
+tier = "flag"
+surface = "edit"
+languages = ["*"]
+statement = "When a function's body changes, its doc and the module blurb are reviewed and updated in the same change if behavior changed."
+rationale = "A stale docstring is worse than none: it asserts a contract the code no longer honors."
+
+[[rule]]
+id = "tests_for_logic"
+title = "Tests for new logic, colocated by feature"
+tier = "flag"
+surface = "edit"
+languages = ["*"]
+statement = "New non-trivial logic ships with tests, placed with the feature they exercise."
+rationale = "Untested logic has no guard against the drift the other rules try to prevent."
+
+[[rule]]
+id = "typing"
+title = "Strong typing everywhere the language allows"
+tier = "block"
+surface = "edit"
+languages = ["*"]
+statement = "Code is fully typed under the language's strict checker (tsc --strict, mypy --strict, clippy, go vet/staticcheck, typed GDScript). Escape hatches (any, Any, interface{}) are flagged."
+rationale = "Types are the infrastructure that makes drift mechanically detectable: change a shared shape and every stale call site fails to compile. GDScript hints are opt-in, so flagged rather than blocked."
+
+# ============================================================================
+# Decision rules (plan-time and review)
+# ============================================================================
+
+[[rule]]
+id = "plan_brief"
+title = "Open a brief before implementing"
+tier = "flag"
+surface = "plan"
+languages = ["*"]
+statement = "Before implementation edits, a brief exists in ai_workspace/briefs/ capturing the understanding, open ambiguities, options with tradeoffs, chosen approach, affected concepts, and dependencies."
+rationale = "A plan-time record turns decisions into something reviewable, and carries the interview requirement into the edit-time gate."
+
+[[rule]]
+id = "interview_ambiguity"
+title = "Forward ambiguity to the user, never guess"
+tier = "flag"
+surface = "plan"
+languages = ["*"]
+statement = "Any ambiguity in implementation details, and in particular any uncertainty about a suggested abstraction (introduce one at all, which existing shape to reuse, how to merge look-alikes, how to resolve a registry near-match), is written to the brief's Ambiguities section and forwarded to the user as a question with options and tradeoffs. Implementation stays blocked until it is resolved."
+rationale = "The agent must interview the user until it knows exactly what to do. Abstraction choices are judgment calls the agent must not make silently."
+
+[[rule]]
+id = "deps_currency"
+title = "Verify library versions against the network"
+tier = "flag"
+surface = "plan"
+languages = ["*"]
+statement = "Before adding or upgrading a dependency, confirm the current and appropriate version and the accurate, up-to-date API usage from the network, not from model memory."
+rationale = "Model memory of library APIs is stale and version-blind; shipping against it produces broken or deprecated usage."
+
+[[rule]]
+id = "external_context"
+title = "Fetch external context the model lacks"
+tier = "flag"
+surface = "plan"
+languages = ["*"]
+statement = "When the user references something that needs external context the model does not fully know (a product, spec, event, or proper noun), check the network before proceeding."
+rationale = "Acting on a half-known external reference produces confident, wrong work."
+
+[[rule]]
+id = "extensibility"
+title = "Weigh extensibility and record the decision"
+tier = "flag"
+surface = "plan"
+languages = ["*"]
+statement = "Architectural choices (datastore, framework, tooling, module boundaries) are made with explicit consideration of extensibility and scale, and recorded as an ADR in ai_workspace/adr/ with the options and tradeoffs considered."
+rationale = "An unrecorded architectural choice cannot be reviewed, revisited, or understood later by another agent."
+
+[[rule]]
+id = "concept_registry"
+title = "Consult the concept registry before inventing"
+tier = "flag"
+surface = "plan"
+languages = ["*"]
+statement = "Before introducing a new class, type, or paradigm, consult ai_workspace/registry/concepts.toml. An exact match means reuse; a clear gap warrants a new concept; a near-match is ambiguous and is forwarded to the user. New or changed concepts are recorded here once resolved."
+rationale = "Reimplementation happens because the agent does not know the concept already exists. The registry attacks the root cause of drift and duplicate abstractions."
+
+[[rule]]
+id = "right_abstraction"
+title = "Right abstraction (reviewer judgment)"
+tier = "judgment"
+surface = "review"
+languages = ["*"]
+statement = "A new or reshaped abstraction fits the problem, reuses an existing shape where one fits, and does not over-engineer. Judged by the reviewer subagent, which escalates genuine uncertainty to the user rather than deciding."
+rationale = "No linter can decide whether an abstraction is right. This is routed to judgment, and uncertainty is routed to the user."
+
+# ============================================================================
+# Advisory (knowledge capture) — guidance only, never checked, never blocks
+# ============================================================================
+
+[[rule]]
+id = "glossary_capture"
+title = "Capture what you learned in the glossary"
+tier = "advisory"
+surface = "plan"
+languages = ["*"]
+statement = "After fetching external context to understand a domain concept the user did not know, offer to record it in docs/glossary/<topic>/ as a short entry: what it is, why it mattered here, and the non-obvious part."
+rationale = "Knowledge memory, the human-facing counterpart to the concept registry: understanding learned once is otherwise thrown away and re-researched. This is a nudge, not a gate — nothing blocks on a missing entry."

@@ -1,0 +1,132 @@
+# harness.config.toml
+#
+# Project-level configuration for the agent-swe-harness validator.
+#
+# The canonical statement, rationale, and DEFAULT tier of every rule live in
+# rules/rules.toml. This file does two things and nothing else:
+#   1. selects which languages are active in this repo, and
+#   2. overrides a rule's tier or thresholds for this repo.
+# Omit a rule here to accept its canonical default. Never restate rule text here.
+#
+# tier values: "block" (reject), "flag" (warn + require justification), "off".
+
+languages = ["typescript", "python", "rust", "go", "gdscript"]
+
+[workspace]
+# Transient agent output must live under this directory, nowhere else.
+dir = "ai_workspace"
+allow_transient_outside = false
+
+[glossary]
+# Human-facing knowledge memory, split by topic. Committed by default.
+dir = "docs/glossary"
+
+# --- Artifact rules (edit-time) ---------------------------------------------
+
+[rules.emojis_in_code]
+tier = "block"
+
+[rules.module_blurb]
+tier = "block"
+
+[rules.function_docs]
+tier = "block"
+
+[rules.body_comments]
+tier = "flag"
+
+[rules.file_length]
+# A trigger to CONSIDER splitting, never an auto-split. Flag, not block, on purpose.
+tier = "flag"
+max_lines = 500
+
+[rules.dir_file_count]
+# Triggers nesting-by-feature once a folder sprouts too many siblings.
+tier = "flag"
+max_files = 12
+
+[rules.filename_symbol]
+tier = "block"
+
+[rules.transient_workspace]
+tier = "block"
+
+[rules.duplication]
+# Flag only. Never auto-dedup: aggressive dedup manufactures bad abstractions.
+tier = "flag"
+min_tokens = 50
+
+[rules.swallowed_errors]
+tier = "block"
+
+[rules.dead_code]
+tier = "flag"
+
+[rules.import_cycles]
+tier = "block"
+
+[rules.feature_boundaries]
+tier = "flag"
+
+[rules.magic_values]
+tier = "flag"
+
+[rules.docstring_sync]
+tier = "flag"
+
+[rules.tests_for_logic]
+tier = "flag"
+
+# --- Typing, per language ---------------------------------------------------
+# Strong typing is the infrastructure that makes drift mechanically detectable:
+# change a shared shape under a strict checker and every stale call site lights up.
+
+[rules.typing.typescript]
+tier = "block"
+strict = true
+
+[rules.typing.python]
+tier = "block"
+tool = "mypy"
+strict = true
+
+[rules.typing.rust]
+tier = "block"
+
+[rules.typing.go]
+tier = "block"
+
+[rules.typing.gdscript]
+# Typed GDScript is opt-in in the language, so require hints as a flag, not a block.
+tier = "flag"
+require_hints = true
+
+# --- Decision rules (plan-time / review) ------------------------------------
+
+[rules.plan_brief]
+tier = "flag"
+
+[rules.interview_ambiguity]
+tier = "flag"
+
+[rules.deps_currency]
+tier = "flag"
+
+[rules.external_context]
+tier = "flag"
+
+[rules.extensibility]
+tier = "flag"
+
+[rules.concept_registry]
+tier = "flag"
+
+[rules.right_abstraction]
+# Judgment-only: handled by the reviewer subagent, never by a linter.
+tier = "judgment"
+
+# --- Advisory (knowledge capture) -------------------------------------------
+
+[rules.glossary_capture]
+# Pure guidance: compiled into the agent docs, never checked, never blocks.
+tier = "advisory"

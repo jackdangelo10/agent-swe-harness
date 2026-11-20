@@ -1,0 +1,18 @@
+#!/bin/sh
+# Git pre-commit hook: run the harness check and block the commit on a blocking finding.
+#
+# Install by copying this file to .git/hooks/pre-commit and making it executable, or run
+# adapters/git/install.sh from inside the repository.
+
+# Prefer an installed binary; otherwise use a release build in the repo.
+if command -v swe-harness >/dev/null 2>&1; then
+    harness=swe-harness
+elif [ -x ./target/release/swe-harness ]; then
+    harness=./target/release/swe-harness
+else
+    echo "swe-harness not found; build it with 'cargo build --release' or install it." >&2
+    exit 1
+fi
+
+# Check the repository. A non-zero exit means a blocking finding, which aborts the commit.
+exec "$harness" check .
