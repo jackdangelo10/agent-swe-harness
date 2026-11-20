@@ -61,17 +61,26 @@ pub fn run(args: &CompileArgs) -> Result<bool> {
     // Load the project config (for effective tiers) and the canonical rule set.
     let config = HarnessConfig::load(&args.config)?;
     let ruleset = RuleSet::load(&args.rules)?;
-    // Render and write each target's doc.
-    for target in [Target::Claude, Target::Agents] {
-        let document = render(&ruleset, &config, target);
-        std::fs::write(target.filename(), document)
-            .with_context(|| format!("writing {}", target.filename()))?;
+    // Render and write each target's doc to the current directory.
+    for (name, content) in documents(&ruleset, &config) {
+        std::fs::write(name, content).with_context(|| format!("writing {name}"))?;
     }
     println!(
         "compiled {} rules into CLAUDE.md and AGENTS.md",
         ruleset.rules.len()
     );
     Ok(true)
+}
+
+/// Render every agent doc, returning each filename and its content.
+///
+/// Shared by `rules compile` (which writes to the current directory) and `init` (which
+/// writes into a target directory).
+pub fn documents(ruleset: &RuleSet, config: &HarnessConfig) -> Vec<(&'static str, String)> {
+    [Target::Claude, Target::Agents]
+        .into_iter()
+        .map(|target| (target.filename(), render(ruleset, config, target)))
+        .collect()
 }
 
 /// Render the full agent doc for `target` from the rule set and effective tiers.

@@ -19,6 +19,8 @@ pub struct Cli {
 /// The available subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Scaffold the harness into a repository.
+    Init(InitArgs),
     /// Check files against the deterministic rule set.
     Check(CheckArgs),
     /// Print the harness scorecard for the given paths.
@@ -33,6 +35,14 @@ pub enum Command {
     Deps(DepsArgs),
     /// Work with the canonical rule set.
     Rules(RulesArgs),
+}
+
+/// Arguments for `swe-harness init`.
+#[derive(Debug, Args)]
+pub struct InitArgs {
+    /// The directory to scaffold the harness into; defaults to the current directory.
+    #[arg(default_value = ".")]
+    pub dir: PathBuf,
 }
 
 /// Arguments for `swe-harness check`.

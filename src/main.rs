@@ -27,6 +27,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     // Dispatch to the handler for the chosen subcommand.
     let outcome = match cli.command {
+        Command::Init(args) => commands::init::run(&args),
         Command::Check(args) => check::run(&args),
         Command::Score(args) => commands::score::run(&args),
         Command::Lint(args) => commands::lint::run(&args),
