@@ -20,6 +20,9 @@ allow_transient_outside = false
 # to "" to disable it, for a repo that designs in conversation or indexes concepts elsewhere.
 # briefs = "ai_workspace/briefs"
 # registry = "ai_workspace/registry/concepts.toml"
+# registry_command generates the registry TOML on stdout (e.g. from an existing code index)
+# instead of a hand-written file; it fails closed if the command errors.
+# registry_command = "scripts/index_concepts.sh"
 
 # [files]
 # Which files count as code. `include` globs restrict the set (empty = every walked file);
@@ -80,12 +83,15 @@ allow_transient_outside = false
 # tier     = "block"
 
 # [[check.structure]]
-# Directories matching `dir` must contain a child file for each `requires` glob.
+# Directories matching `dir` must contain a child file for each `requires` glob, and each file
+# named under `headings` must contain every listed heading substring.
 # id       = "feature_readme"
 # dir      = "src/features/*"
 # requires = ["README.md", "*.gd"]
 # reason   = "every feature folder needs a README and a script"
 # tier     = "flag"
+# [check.structure.headings]
+# "README.md" = ["## API", "## Usage"]   # the feature's README must carry these sections
 
 # [[check.script]]
 # An escape hatch: run a project script and turn its `path:line: message` output into
@@ -102,6 +108,8 @@ allow_transient_outside = false
 # The ratchet: per-rule, per-file counts of grandfathered hits that may only shrink.
 # Committed. Run 'swe-harness baseline update' to freeze today's hits on adoption, and
 # again after a fix to lower a count. New and edited files are held to the full rule.
+# This path and the config resolve against the git worktree root, so a linked worktree run
+# from any subdirectory uses its own config and baseline, not the main checkout's.
 path = ".harness/baseline"
 
 [glossary]

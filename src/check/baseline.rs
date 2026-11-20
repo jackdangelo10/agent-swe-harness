@@ -29,7 +29,7 @@ const HEADER: &str = "\
 /// its current count stays at or below the listed count, kept when the count exceeds it (a
 /// regression), and replaced by a "stale" finding when the count has dropped below it.
 pub fn apply(report: Report, config: &HarnessConfig, ruleset: &RuleSet) -> Report {
-    let baseline = parse(&config.baseline.path);
+    let baseline = parse(&config.baseline_path().to_string_lossy());
     // With no baseline, every finding stands as-is.
     if baseline.is_empty() {
         return report;

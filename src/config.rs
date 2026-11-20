@@ -5,7 +5,7 @@
 //! serde ignores unknown keys, so the full file still parses.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -44,6 +44,10 @@ pub struct HarnessConfig {
     /// Project-defined checks (banned patterns, path-scoped rules).
     #[serde(default)]
     pub check: ProjectChecks,
+    /// The directory the config was found in; relative paths (like the baseline) resolve here.
+    /// Set during `load` to the git worktree root when the config is anchored there; empty = cwd.
+    #[serde(skip)]
+    pub base_dir: PathBuf,
 }
 
 /// Project-defined checks a repo expresses in config, without changing harness code.
@@ -74,6 +78,9 @@ pub struct StructureRule {
     /// Globs each matching directory must contain at least one child file for.
     #[serde(default)]
     pub requires: Vec<String>,
+    /// Required heading substrings per file: each named file must contain each heading.
+    #[serde(default)]
+    pub headings: BTreeMap<String, Vec<String>>,
     /// The reason shown when a required file is missing.
     #[serde(default)]
     pub reason: String,
@@ -257,6 +264,9 @@ pub struct WorkspaceConfig {
     /// Override for the concept registry file; `""` disables the registry.
     #[serde(default)]
     pub registry: Option<String>,
+    /// Optional command that generates the registry TOML on stdout, instead of a hand-written file.
+    #[serde(default)]
+    pub registry_command: Option<String>,
 }
 
 impl Default for WorkspaceConfig {
@@ -267,6 +277,7 @@ impl Default for WorkspaceConfig {
             allow_transient_outside: false,
             briefs: None,
             registry: None,
+            registry_command: None,
         }
     }
 }
@@ -327,22 +338,71 @@ pub struct RuleSettings {
 
 impl HarnessConfig {
     /// Load the config from `path`. A missing file yields the defaults.
+    ///
+    /// A cwd-relative path that is not present is retried at the git worktree root, so running
+    /// from a subdirectory or a linked worktree finds and anchors to that tree's own config and
+    /// baseline. The directory the config is found in is recorded as `base_dir`.
     pub fn load(path: &Path) -> Result<Self> {
+        let (effective, base_dir) = resolve_config_path(path);
         // Treat a missing config as "all defaults" rather than an error.
-        if !path.exists() {
-            return Ok(Self::default());
+        if !effective.exists() {
+            return Ok(Self { base_dir, ..Self::default() });
         }
         // Read and parse the TOML into the typed config.
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("reading config {}", path.display()))?;
-        let config = toml::from_str(&text)
-            .with_context(|| format!("parsing config {}", path.display()))?;
+        let text = std::fs::read_to_string(&effective)
+            .with_context(|| format!("reading config {}", effective.display()))?;
+        let mut config: Self =
+            toml::from_str(&text).with_context(|| format!("parsing config {}", effective.display()))?;
+        config.base_dir = base_dir;
         Ok(config)
     }
 
     /// The configured override for a rule id, if the config names it.
     pub fn rule(&self, id: &str) -> Option<&RuleSettings> {
         self.rules.get(id)
+    }
+
+    /// The baseline file path, resolved against the config's `base_dir` (the worktree root).
+    pub fn baseline_path(&self) -> PathBuf {
+        self.base_dir.join(&self.baseline.path)
+    }
+}
+
+/// Resolve a config path to the file to read and the directory to anchor relative paths against.
+///
+/// An existing or absolute path is used as given. A missing cwd-relative path is retried at the
+/// git worktree root, so a worktree's own config and baseline win over the cwd's.
+fn resolve_config_path(path: &Path) -> (PathBuf, PathBuf) {
+    // An absolute or already-present path is used as given, anchored at its own directory.
+    if path.is_absolute() || path.exists() {
+        let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        return (path.to_path_buf(), base);
+    }
+    // A missing relative path is retried at the git worktree root, anchored there when found.
+    if let Some(root) = repo_root() {
+        let anchored = root.join(path);
+        if anchored.exists() {
+            return (anchored, root);
+        }
+    }
+    // Fall back to the path as given (cwd-relative), anchored at the cwd (empty base).
+    (path.to_path_buf(), PathBuf::new())
+}
+
+/// The git worktree root (`git rev-parse --show-toplevel`), or `None` when git is unavailable.
+fn repo_root() -> Option<PathBuf> {
+    let output = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let root = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if root.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(root))
     }
 }
 
@@ -372,5 +432,20 @@ mod tests {
         };
         assert_eq!(custom.briefs_dir().as_deref(), Some("plans"));
         assert_eq!(custom.registry_path().as_deref(), Some("index.toml"));
+    }
+
+    /// The baseline path anchors at `base_dir` (the worktree root), but an absolute path wins.
+    #[test]
+    fn baseline_path_anchors_at_base_dir() {
+        let mut config = HarnessConfig { base_dir: PathBuf::from("/repo/root"), ..Default::default() };
+        config.baseline.path = ".harness/baseline".to_string();
+        assert_eq!(config.baseline_path(), PathBuf::from("/repo/root/.harness/baseline"));
+        // An empty base dir keeps the path cwd-relative, as before worktree anchoring.
+        config.base_dir = PathBuf::new();
+        assert_eq!(config.baseline_path(), PathBuf::from(".harness/baseline"));
+        // An absolute baseline path ignores the base dir entirely.
+        config.base_dir = PathBuf::from("/repo/root");
+        config.baseline.path = "/abs/baseline".to_string();
+        assert_eq!(config.baseline_path(), PathBuf::from("/abs/baseline"));
     }
 }

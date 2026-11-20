@@ -6,7 +6,6 @@
 //! inside, given folders. Each rule carries its own tier, so the findings are already tiered.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
@@ -15,7 +14,10 @@ use crate::config::{BanRule, HarnessConfig, PathRule};
 use crate::rules::Tier;
 use crate::source::SourceFile;
 
+mod repo;
 mod scope;
+
+pub use repo::{script_check, structure_check};
 
 /// Run the project-defined checks over one file (used by the per-file and edit-time paths).
 ///
@@ -87,110 +89,6 @@ fn suppressed(tier: Tier, rule_id: &str, allows: &HashSet<&str>) -> bool {
     tier == Tier::Flag && allows.contains(rule_id)
 }
 
-/// Check folder-structure rules: directories matching a rule must contain its required files.
-pub fn structure_check(dirs: &[PathBuf], config: &HarnessConfig) -> Vec<Finding> {
-    let mut findings = Vec::new();
-    for rule in &config.check.structure {
-        if rule.tier == Tier::Off {
-            continue;
-        }
-        let rule_id = rule.id.as_deref().unwrap_or("structure");
-        for dir in dirs {
-            let dir_path = normalize(&dir.display().to_string());
-            // Only directories the rule's `dir` glob names are checked.
-            if !matches_path(&rule.dir, &dir_path) {
-                continue;
-            }
-            // Read the directory's child files once; an unreadable directory is reported and
-            // skipped rather than misreported as missing every required file.
-            let children = match child_files(dir) {
-                Some(children) => children,
-                None => continue,
-            };
-            // Each required glob must match at least one immediate child file.
-            for required in &rule.requires {
-                if !children.iter().any(|name| crate::glob::matches(required, name)) {
-                    let message = if rule.reason.is_empty() {
-                        format!("directory is missing a required file matching {required:?}")
-                    } else {
-                        rule.reason.clone()
-                    };
-                    findings.push(Finding {
-                        rule_id: rule_id.to_string(),
-                        tier: rule.tier.label().to_string(),
-                        blocking: rule.tier.is_blocking(),
-                        path: dir_path.clone(),
-                        line: None,
-                        message,
-                    });
-                }
-            }
-        }
-    }
-    findings
-}
-
-/// Run escape-hatch project check scripts, turning their `path:line: message` output into findings.
-///
-/// Fails closed: a script that cannot be spawned becomes a finding at the rule's tier, so a
-/// block-tier check never silently passes because its command was missing.
-pub fn script_check(config: &HarnessConfig) -> Vec<Finding> {
-    let mut findings = Vec::new();
-    for rule in &config.check.script {
-        if rule.tier == Tier::Off {
-            continue;
-        }
-        let rule_id = rule.id.as_deref().unwrap_or("project_script");
-        match crate::check::run_diagnostics(&rule.run) {
-            Ok(diagnostics) => {
-                for (path, line_number, message) in diagnostics {
-                    findings.push(script_finding(rule.tier, rule_id, path, Some(line_number), message));
-                }
-            }
-            Err(error) => {
-                eprintln!("swe-harness: {error}");
-                findings.push(script_finding(
-                    rule.tier,
-                    rule_id,
-                    rule.run.clone(),
-                    None,
-                    format!("project check script could not run: {error}"),
-                ));
-            }
-        }
-    }
-    findings
-}
-
-/// Build a finding for a project script result at the rule's tier.
-fn script_finding(tier: Tier, rule_id: &str, path: String, line: Option<usize>, message: String) -> Finding {
-    Finding {
-        rule_id: rule_id.to_string(),
-        tier: tier.label().to_string(),
-        blocking: tier.is_blocking(),
-        path,
-        line,
-        message,
-    }
-}
-
-/// The immediate child file names of a directory, or `None` (reported) when it cannot be read.
-fn child_files(dir: &Path) -> Option<Vec<String>> {
-    match std::fs::read_dir(dir) {
-        Ok(entries) => Some(
-            entries
-                .filter_map(|entry| entry.ok())
-                .filter(|entry| entry.file_type().map(|kind| kind.is_file()).unwrap_or(false))
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect(),
-        ),
-        Err(error) => {
-            eprintln!("swe-harness: could not read directory {}: {error}", dir.display());
-            None
-        }
-    }
-}
-
 /// Whether a file is in a ban rule's scope: inside `within` (or all) and not in `not_in`.
 fn in_scope(path: &str, within: &[String], not_in: &[String]) -> bool {
     let included = within.is_empty() || within.iter().any(|glob| matches_path(glob, path));
@@ -201,7 +99,7 @@ fn in_scope(path: &str, within: &[String], not_in: &[String]) -> bool {
 /// Match a glob against the path, and for a slash-less glob also the basename.
 ///
 /// So `*.gd` matches any `.gd` file at any depth, while `src/**` matches by directory.
-fn matches_path(glob: &str, path: &str) -> bool {
+pub(super) fn matches_path(glob: &str, path: &str) -> bool {
     if crate::glob::matches(glob, path) {
         return true;
     }
@@ -243,15 +141,16 @@ fn finding(tier: Tier, rule_id: &str, file: &SourceFile, line: usize, reason: &s
 }
 
 /// Normalize a path for glob matching: strip a leading `./`, forward slashes.
-fn normalize(path: &str) -> String {
+pub(super) fn normalize(path: &str) -> String {
     path.strip_prefix("./").unwrap_or(path).replace('\\', "/")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{BanRule, PathRule, ScriptRule, StructureRule, WhereScope};
+    use crate::config::{BanRule, PathRule, WhereScope};
     use crate::lang::Language;
+    use std::path::PathBuf;
 
     /// Build a source file fixture.
     fn file(path: &str, content: &str) -> SourceFile {
@@ -381,80 +280,4 @@ mod tests {
         assert!(check(&[file("notes.toml", "x = \"TODO\"\n")], &config).is_empty());
     }
 
-    /// A folder-structure rule flags a matching directory missing a required file.
-    #[test]
-    fn structure_flags_missing_required_file() {
-        let base = std::env::temp_dir().join(format!("swe-structure-{}", std::process::id()));
-        let feature = base.join("feature");
-        std::fs::create_dir_all(&feature).expect("mkdir");
-        let mut config = HarnessConfig::default();
-        config.check.structure = vec![StructureRule {
-            id: None,
-            dir: "**".to_string(),
-            requires: vec!["README.md".to_string()],
-            reason: String::new(),
-            tier: Tier::Flag,
-        }];
-        // No README: flagged.
-        assert_eq!(structure_check(&[feature.clone()], &config).len(), 1);
-        // With the README: clean.
-        std::fs::write(feature.join("README.md"), "x").expect("write");
-        assert!(structure_check(&[feature.clone()], &config).is_empty());
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// A project script's `path:line: message` output becomes a finding at the rule's tier.
-    #[test]
-    fn script_output_becomes_findings() {
-        let mut config = HarnessConfig::default();
-        config.check.script = vec![ScriptRule {
-            id: Some("echo_check".to_string()),
-            run: "echo src/x.gd:3: bad thing".to_string(),
-            tier: Tier::Flag,
-        }];
-        let found = script_check(&config);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].rule_id, "echo_check");
-        assert_eq!(found[0].path, "src/x.gd");
-        assert_eq!(found[0].line, Some(3));
-        assert!(found[0].message.contains("bad thing"));
-    }
-
-    /// A script that cannot be spawned fails closed: a finding at the rule's tier.
-    #[test]
-    fn script_that_cannot_run_fails_closed() {
-        let mut config = HarnessConfig::default();
-        config.check.script = vec![ScriptRule {
-            id: Some("missing_tool".to_string()),
-            run: "this-command-does-not-exist-xyz-12345".to_string(),
-            tier: Tier::Block,
-        }];
-        let found = script_check(&config);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].blocking, "a block-tier script that cannot run fails the check");
-        assert!(found[0].message.contains("could not run"));
-    }
-
-    /// A structure `requires` glob matches a child file by pattern, not just a literal name.
-    #[test]
-    fn structure_requires_match_by_glob() {
-        let base = std::env::temp_dir().join(format!("swe-structure-glob-{}", std::process::id()));
-        let feature = base.join("feature");
-        std::fs::create_dir_all(&feature).expect("mkdir");
-        std::fs::write(feature.join("thing.rs"), "x").expect("write");
-        let mut config = HarnessConfig::default();
-        config.check.structure = vec![StructureRule {
-            id: None,
-            dir: "**".to_string(),
-            requires: vec!["*.rs".to_string()],
-            reason: String::new(),
-            tier: Tier::Flag,
-        }];
-        // A `*.rs` child satisfies the requirement.
-        assert!(structure_check(&[feature.clone()], &config).is_empty());
-        // Requiring a `*.py` child, which is absent, flags the directory.
-        config.check.structure[0].requires = vec!["*.py".to_string()];
-        assert_eq!(structure_check(&[feature.clone()], &config).len(), 1);
-        let _ = std::fs::remove_dir_all(&base);
-    }
 }

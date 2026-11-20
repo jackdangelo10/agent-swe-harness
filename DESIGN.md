@@ -277,7 +277,7 @@ private.
 
 A repo adopting the harness rarely satisfies every block-tier rule (strict typing above
 all). Blocking every edit until the whole codebase conforms is a non-starter, so the harness
-carries a **baseline** at `.harness/baseline` (configurable, committed): a per-rule, per-file
+carries a **baseline** at `.harness/baseline` (configurable, committed; it and the config file resolve at the git worktree root, so a linked worktree or a run from a subdirectory uses its own): a per-rule, per-file
 count of grandfathered hits, grouped by rule (`[typing]` then `src/legacy/entity.gd 4`).
 `swe-harness check` then, per rule and file: **not listed** → the full rule applies (so new
 files are clean from day one); **count == listed** → grandfathered; **count > listed** → a
@@ -317,13 +317,13 @@ The live file at the repo root is the authority; the above is illustrative. Tier
 are deliberate: `file_length` and `dir_file_count` are **flag**, never block — see §10.
 
 Config also adapts the harness to a repo's own shape: **`[files]` `include`/`exclude`** globs
-say which walked files count as code; **`[workspace]` `briefs`/`registry`** override those
-paths or disable either with `""`; **`[docs]` `append`** compiles Markdown verbatim into the
+say which walked files count as code; **`[workspace]`** overrides the `briefs`/`registry` paths
+(or `registry_command` generates the registry), disables either with `""`; **`[docs]` `append`** compiles Markdown verbatim into the
 generated docs so they carry project facts and replace a hand-written file; **`[[guard.rule]]`**
 is the PreToolUse command guard (§3.4); and the **`[[check.*]]`** project checks let a repo
 express its own checker in config, each with its own tier: `ban` (a banned regex, scoped by
 globs, exemptions, and line part: comment/code/string), `path_rule` (allowed only in folders),
-`structure` (required files per folder), and `script` (an escape-hatch command whose
+`structure` (required files and headings per folder), and `script` (an escape-hatch whose
 `path:line` output becomes findings). `check --parity <cmd>` confirms the harness matches the
 script it replaces before you retire it.
 
