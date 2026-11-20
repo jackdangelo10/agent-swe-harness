@@ -311,21 +311,19 @@ max_lines = 500
 tier = "block"
 tool = "mypy"
 strict = true
-
-[rules.typing.gdscript]
-tier = "flag"       # typed GDScript is opt-in in the language
-require_hints = true
 ```
 
 The live file at the repo root is the authority; the above is illustrative. Tier choices
 are deliberate: `file_length` and `dir_file_count` are **flag**, never block — see §10.
 
 Config also adapts the harness to a repo's own shape: **`[files]` `include`/`exclude`** globs
-(`*` within a segment, `**` across directories) say which walked files count as code, so
-generated or vendored files are left out; **`[workspace]` `briefs`/`registry`** override those
-paths or disable either with `""` (for a repo that designs in conversation); and **`[docs]`
-`append`** compiles Markdown files verbatim into `CLAUDE.md`/`AGENTS.md`, so the generated doc
-carries project facts and custom sections and fully replaces a hand-written one.
+say which walked files count as code; **`[workspace]` `briefs`/`registry`** override those
+paths or disable either with `""`; **`[docs]` `append`** compiles Markdown verbatim into the
+generated docs so they carry project facts and replace a hand-written file; **`[[guard.rule]]`**
+is the PreToolUse command guard (§3.4); and **`[[check.ban]]`/`[[check.path_rule]]`** are
+project-defined checks — ban a regex (scoped by file globs, with exemptions), or require a
+pattern to live only inside / never inside given folders — so a repo expresses its own
+checker's rules in config, each with its own tier, without touching harness code.
 
 ---
 

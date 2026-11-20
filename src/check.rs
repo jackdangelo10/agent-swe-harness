@@ -14,6 +14,7 @@ pub mod file_length;
 pub mod imports;
 pub mod module_blurb;
 pub mod pragma;
+pub mod project;
 pub mod swallowed_errors;
 pub mod workspace;
 
@@ -135,6 +136,7 @@ pub fn evaluate_raw(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleS
         }
     }
 
+
     // Tally the findings into the report.
     let blocking = findings.iter().filter(|finding| finding.blocking).count();
     let flagged = findings.iter().filter(|finding| finding.tier == "flag").count();
@@ -179,6 +181,9 @@ fn evaluate_file(
     if let Some(language) = file.language {
         collect(findings, allowed, path, module_blurb::check(&file.content, language), Tier::Block, config, ruleset, &allows);
     }
+    // Project-defined checks (banned patterns, path-scoped rules) carry their own tier and
+    // handle their own pragma suppression, so they are appended directly.
+    findings.extend(project::check_file(file, config));
 }
 
 /// Resolve each raw finding's tier, apply justifications, and push survivors onto `out`.

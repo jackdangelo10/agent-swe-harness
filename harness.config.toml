@@ -52,6 +52,31 @@ allow_transient_outside = false
 # staged = ["**/*.pem", "**/*.key"]
 # reason = "refusing to commit a private key"
 
+# --- Project-defined checks ---------------------------------------------------
+# Express a repo's own rules in config, without changing harness code.
+
+# Project checks apply to code files only (not config or docs). An optional `id` lets a
+# baseline or a `harness:allow <id>` pragma target the rule; `tier = "off"` disables it.
+
+# [[check.ban]]
+# Flag a regex in the files it applies to. `in`/`not_in` are globs (`*.gd` matches any .gd
+# file; `src/**` matches by directory). `tier` is block or flag (default flag).
+# id      = "no_print"
+# pattern = "\\bprint\\("        # regex
+# reason  = "use the logger, not print()"
+# in      = ["*.gd"]
+# not_in  = ["**/debug/**"]
+# tier    = "flag"
+
+# [[check.path_rule]]
+# A pattern allowed only inside, or forbidden inside, given folders (path globs).
+# id       = "game_state_home"
+# pattern  = "class_name GameState"
+# reason   = "the game-state singleton may live only in autoload/"
+# only_in  = ["autoload/**"]      # a match anywhere else is flagged
+# # forbidden_in = ["src/release/**"]   # a match inside these is flagged
+# tier     = "block"
+
 [baseline]
 # The ratchet: per-rule, per-file counts of grandfathered hits that may only shrink.
 # Committed. Run 'swe-harness baseline update' to freeze today's hits on adoption, and

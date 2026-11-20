@@ -41,6 +41,69 @@ pub struct HarnessConfig {
     /// The PreToolUse command guard rules.
     #[serde(default)]
     pub guard: GuardConfig,
+    /// Project-defined checks (banned patterns, path-scoped rules).
+    #[serde(default)]
+    pub check: ProjectChecks,
+}
+
+/// Project-defined checks a repo expresses in config, without changing harness code.
+#[derive(Debug, Default, Deserialize)]
+pub struct ProjectChecks {
+    /// Banned-pattern rules, from `[[check.ban]]`.
+    #[serde(default)]
+    pub ban: Vec<BanRule>,
+    /// Path-scoped pattern rules, from `[[check.path_rule]]`.
+    #[serde(default)]
+    pub path_rule: Vec<PathRule>,
+}
+
+/// A banned pattern: flag a regex in the files it applies to, minus the exempt ones.
+#[derive(Debug, Deserialize)]
+pub struct BanRule {
+    /// A stable id for this rule, so a baseline or `harness:allow` can target it.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The regular expression that is not allowed.
+    pub pattern: String,
+    /// The reason shown when the pattern is found.
+    #[serde(default)]
+    pub reason: String,
+    /// File globs the rule applies to; empty means every code file. (`in` in the TOML.)
+    #[serde(default, rename = "in")]
+    pub within: Vec<String>,
+    /// File globs exempt from the rule (checked after `in`).
+    #[serde(default)]
+    pub not_in: Vec<String>,
+    /// The tier of a match: block or flag.
+    #[serde(default = "default_project_tier")]
+    pub tier: Tier,
+}
+
+/// A path-scoped rule: a pattern allowed only inside, or forbidden inside, given folders.
+#[derive(Debug, Deserialize)]
+pub struct PathRule {
+    /// A stable id for this rule, so a baseline or `harness:allow` can target it.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The regular expression this rule is about.
+    pub pattern: String,
+    /// The reason shown when the rule is violated.
+    #[serde(default)]
+    pub reason: String,
+    /// The pattern may appear only in these path globs; a match elsewhere is flagged.
+    #[serde(default)]
+    pub only_in: Vec<String>,
+    /// The pattern must not appear in these path globs; a match inside is flagged.
+    #[serde(default)]
+    pub forbidden_in: Vec<String>,
+    /// The tier of a violation: block or flag.
+    #[serde(default = "default_project_tier")]
+    pub tier: Tier,
+}
+
+/// The default tier for a project-defined check: flag.
+fn default_project_tier() -> Tier {
+    Tier::Flag
 }
 
 /// The command guard: deny/ask rules evaluated before a shell command runs.

@@ -104,6 +104,9 @@ set in `harness.config.toml`, e.g. `languages = ["gdscript"]` for a Godot projec
 - `[[guard.rule]]` — the PreToolUse command guard: deny/ask on shell commands by regex, with
   an env escape hatch, staged-path protection ("never commit a `.pem`"), and commit-message
   requirements.
+- `[[check.ban]]` / `[[check.path_rule]]` — project-defined checks: ban a regex (scoped by
+  file globs, with exemptions), or require a pattern to live only inside / never inside given
+  folders. Lets a repo express its own hand-written checker's rules in config.
 - `[baseline]`, `[verify]`, `[rules.*]` — the ratchet, swarm sizing/models, and per-rule tiers.
 
 ## Status
