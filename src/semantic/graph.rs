@@ -172,6 +172,65 @@ fn package_of(path: &str) -> String {
     }
 }
 
+/// One place a symbol is defined: its file, kind, and line.
+#[derive(Debug, Serialize)]
+pub struct SymbolOccurrence {
+    /// The file the symbol is defined in.
+    pub file: String,
+    /// The construct kind (function, class, struct, ...).
+    pub kind: String,
+    /// The 1-based line of the definition.
+    pub line: usize,
+}
+
+/// A symbol name and every place it is defined (more than one means the name is ambiguous).
+#[derive(Debug, Serialize)]
+pub struct Symbol {
+    /// The symbol name.
+    pub name: String,
+    /// Every definition of that name across the scan.
+    pub definitions: Vec<SymbolOccurrence>,
+}
+
+/// The symbol index: every definition keyed by name, for "where is X defined" navigation.
+#[derive(Debug, Serialize)]
+pub struct SymbolIndex {
+    /// The export schema version (shared with the graph).
+    pub schema_version: u32,
+    /// Symbols sorted by name; each lists its definition sites.
+    pub symbols: Vec<Symbol>,
+}
+
+/// Build the symbol index from a file graph: a fully accurate name -> definition-sites map.
+pub fn symbol_index(graph: &SemanticGraph) -> SymbolIndex {
+    let mut by_name: BTreeMap<String, Vec<SymbolOccurrence>> = BTreeMap::new();
+    for file in &graph.files {
+        for definition in &file.definitions {
+            by_name.entry(definition.name.clone()).or_default().push(SymbolOccurrence {
+                file: file.path.clone(),
+                kind: definition.kind.clone(),
+                line: definition.line,
+            });
+        }
+    }
+    let symbols = by_name
+        .into_iter()
+        .map(|(name, mut definitions)| {
+            // Sort the sites so the output is deterministic regardless of walk order.
+            definitions.sort_by(|a, b| (a.file.as_str(), a.line).cmp(&(b.file.as_str(), b.line)));
+            Symbol { name, definitions }
+        })
+        .collect();
+    SymbolIndex { schema_version: SCHEMA_VERSION, symbols }
+}
+
+impl SymbolIndex {
+    /// Render the symbol index as pretty-printed JSON.
+    pub fn to_json(&self) -> Result<String> {
+        serde_json::to_string_pretty(self).context("serializing the symbol index")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +292,25 @@ mod tests {
         assert_eq!(packages.edges.len(), 1);
         let edge = &packages.edges[0];
         assert_eq!((edge.from.as_str(), edge.to.as_str(), edge.weight), ("pkg", "src", 2));
+    }
+
+    /// The symbol index keys definitions by name, listing every site; an ambiguous name lists all.
+    #[test]
+    fn symbol_index_groups_definitions_by_name() {
+        // b.py is listed first so the (file, line) sort must reorder the sites to a.py, b.py.
+        let files = vec![
+            file("b.py", "def run():\n    pass\n"),
+            file("a.py", "def run():\n    pass\nclass Thing:\n    pass\n"),
+        ];
+        let index = symbol_index(&build(&files));
+        assert_eq!(index.schema_version, 2);
+        // `run` is defined in both files; the sites come back sorted by (file, line).
+        let run = index.symbols.iter().find(|symbol| symbol.name == "run").expect("run symbol");
+        assert_eq!(run.definitions.len(), 2);
+        assert_eq!((run.definitions[0].file.as_str(), run.definitions[0].line), ("a.py", 1));
+        assert_eq!(run.definitions[1].file, "b.py");
+        // `Thing` is defined once, as a class.
+        let thing = index.symbols.iter().find(|symbol| symbol.name == "Thing").expect("Thing symbol");
+        assert_eq!((thing.definitions.len(), thing.definitions[0].kind.as_str()), (1, "class"));
     }
 }

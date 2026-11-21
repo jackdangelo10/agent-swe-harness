@@ -59,6 +59,9 @@ pub struct GraphArgs {
     /// Emit the package-level view (directories rolled up) instead of per-file nodes.
     #[arg(long)]
     pub packages: bool,
+    /// Emit the symbol index (every definition keyed by name) instead of the graph.
+    #[arg(long)]
+    pub symbols: bool,
 }
 
 /// Arguments for `swe-harness baseline`.
