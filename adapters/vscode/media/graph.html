@@ -2,175 +2,472 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-{{nonce}}'; script-src 'nonce-{{nonce}}';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{{nonce}}';">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Harness Atlas</title>
-  <style nonce="{{nonce}}">
-    :root {
-      --bg: var(--vscode-editor-background);
-      --fg: var(--vscode-editor-foreground);
-      --muted: var(--vscode-descriptionForeground, #8a94a0);
-      --accent: var(--vscode-textLink-foreground, #3794ff);
-      --line: var(--vscode-panel-border, #454545);
-      --surface: var(--vscode-editorWidget-background, #252526);
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--vscode-font-family, sans-serif); font-size: 13px; }
-    .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
-    .bar button { background: none; border: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0; }
-    .bar button:disabled { color: var(--muted); cursor: default; }
-    .bar .sep { color: var(--muted); }
-    .bar .stat { margin-left: auto; color: var(--muted); }
-    .wrap { display: grid; grid-template-columns: 1fr 320px; height: calc(100vh - 38px); }
-    .stage-wrap { overflow: auto; position: relative; }
-    .stage { position: relative; }
-    svg { position: absolute; inset: 0; overflow: visible; }
-    .edge { stroke: var(--line); fill: none; }
-    .edge.lit { stroke: var(--accent); }
-    .edge.dim { opacity: 0.2; }
-    .node { position: absolute; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; cursor: pointer; white-space: nowrap; text-align: left; color: var(--fg); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
-    .node:hover { border-color: var(--accent); }
-    .node.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-    .node.dim { opacity: 0.35; }
-    .node .sub { display: block; color: var(--muted); font-size: 10px; }
-    .panel { border-left: 1px solid var(--line); padding: 14px; overflow: auto; }
-    .panel h3 { margin: 0; font-family: var(--vscode-editor-font-family, monospace); color: var(--accent); font-size: 14px; }
-    .panel .path { color: var(--muted); font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; word-break: break-all; margin-top: 2px; }
-    .panel .meta { color: var(--muted); font-size: 11px; margin: 6px 0; }
-    .rel { margin-top: 10px; }
-    .rel .lbl { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
-    .rel .vals { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; }
-    .rel .vals span { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
-    .defs { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
-    .defs .d { display: flex; justify-content: space-between; gap: 10px; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; padding: 2px 0; border-bottom: 1px solid var(--line); }
-    .defs .d .k { color: var(--muted); font-size: 10px; text-transform: uppercase; white-space: nowrap; }
-    .hint { color: var(--muted); padding: 2px; }
-  </style>
+  <style>
+  /* Reference explorer. Overview drills packages -> files -> symbols. Clicking a symbol enters the
+     focus graph: the symbol centered, what uses it on the left, what it uses on the right, with
+     connector lines; click any neighbor to jump (Cmd+click), breadcrumb/history to climb back. The
+     refs/imports toggle switches between the symbol reference graph and the file import graph. The
+     explanation for any symbol is its own doc comment. Palette reads VS Code theme vars (with dark
+     fallbacks), and data arrives by postMessage in a webview or fetch standalone, so one renderer
+     serves both the published artifact and the VS Code extension. */
+  :root {
+    --bg: var(--vscode-editor-background, #0a0d12);
+    --panel: var(--vscode-sideBar-background, #0e1319);
+    --card: var(--vscode-editorWidget-background, #141a23);
+    --card-hi: var(--vscode-list-hoverBackground, #182029);
+    --line: var(--vscode-panel-border, #232c38);
+    --line-soft: var(--vscode-panel-border, #1a212b);
+    --fg: var(--vscode-editor-foreground, #e7edf4);
+    --muted: var(--vscode-descriptionForeground, #8294a6);
+    --accent: var(--vscode-textLink-foreground, #3ad6cf);
+    --edge-ref: #5aa6ff; --edge-imp: #f0ae4e;
+    --k-function: #5aa6ff; --k-struct: #b98cff; --k-class: #b98cff; --k-enum: #f0ae4e;
+    --k-trait: #46c08a; --k-module: #3ad6cf;
+    --mono: var(--vscode-editor-font-family, 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace);
+    --sans: var(--vscode-font-family, 'Inter', ui-sans-serif, system-ui, sans-serif);
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #eef1f5; --panel: #ffffff; --card: #f3f6fa; --card-hi: #e9eef4;
+    --line: #cdd6e1; --line-soft: #dce2ea; --fg: #0e1720; --muted: #5a6b7d; --accent: #0c9a95;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--fg); font-family: var(--sans); overflow: hidden; }
+  .app { display: flex; flex-direction: column; height: 100%; }
+
+  .bar { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 48px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
+  .bar .brand { font-family: var(--mono); font-weight: 600; font-size: 13px; white-space: nowrap; }
+  .bar .sep { color: var(--muted); opacity: .5; }
+  .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; flex-shrink: 1; }
+  .crumb { font-family: var(--mono); font-size: 12.5px; color: var(--muted); background: none; border: none; cursor: pointer; padding: 3px 6px; border-radius: 6px; white-space: nowrap; }
+  .crumb:hover { color: var(--accent); background: var(--card); }
+  .crumb.here { color: var(--fg); }
+  .bar .toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; flex: none; }
+  .bar .toggle button { font-family: var(--mono); font-size: 11.5px; background: var(--card); color: var(--muted); border: none; padding: 5px 10px; cursor: pointer; }
+  .bar .toggle button.on { background: var(--accent); color: var(--bg); }
+  .bar .search { position: relative; flex: none; }
+  .bar .search input { font-family: var(--mono); font-size: 12px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; width: 180px; outline: none; }
+  .bar .search input:focus { border-color: var(--accent); }
+  .bar .search .results { position: absolute; top: 36px; right: 0; width: 320px; max-height: 320px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; z-index: 30; display: none; }
+  .bar .search .results.on { display: block; }
+  .bar .search .results .r { display: flex; gap: 8px; align-items: center; padding: 7px 11px; cursor: pointer; font-family: var(--mono); font-size: 12px; border-bottom: 1px solid var(--line-soft); }
+  .bar .search .results .r:hover { background: var(--card-hi); }
+  .bar .search .results .r .kd { width: 7px; height: 7px; border-radius: 2px; flex: none; }
+  .bar .search .results .r .f { margin-left: auto; color: var(--muted); font-size: 10px; }
+  .bar .spacer { margin-left: auto; }
+  .bar button.act { font-family: var(--mono); font-size: 12px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; cursor: pointer; white-space: nowrap; }
+  .bar button.act:hover { border-color: var(--accent); color: var(--accent); }
+
+  .stage { flex: 1; overflow: auto; position: relative; }
+  .hint { color: var(--muted); font-size: 13px; padding: 24px; }
+  .pad { padding: 20px; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; cursor: pointer; transition: border-color .12s, transform .08s; }
+  .card:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .card .nm { font-family: var(--mono); font-size: 14px; font-weight: 600; word-break: break-all; }
+  .card .meta { color: var(--muted); font-family: var(--mono); font-size: 11.5px; margin-top: 4px; }
+  .card .bars { display: flex; gap: 3px; margin-top: 10px; height: 5px; }
+  .card .bars i { display: block; border-radius: 2px; }
+  .files { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+  .fbox { border: 1px solid var(--line); border-radius: 10px; background: var(--card); min-width: 200px; max-width: 360px; overflow: hidden; }
+  .fbox .fh { font-family: var(--mono); font-size: 12px; padding: 9px 11px; border-bottom: 1px solid var(--line-soft); display: flex; gap: 7px; align-items: center; background: var(--panel); cursor: pointer; }
+  .fbox .fh:hover { color: var(--accent); }
+  .fbox .fh .fn { font-weight: 600; }
+  .fbox .fh .ct { margin-left: auto; color: var(--muted); font-size: 10.5px; }
+  .blocks { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px; }
+  .blk { font-family: var(--mono); font-size: 10px; color: var(--fg); padding: 2px 6px; border-radius: 5px; border: 1px solid var(--bk, var(--line)); background: color-mix(in srgb, var(--bk, var(--line)) 15%, transparent); max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  .blk:hover { background: color-mix(in srgb, var(--bk, var(--line)) 36%, transparent); }
+  .blk.k-function { --bk: var(--k-function); } .blk.k-struct, .blk.k-class { --bk: var(--k-struct); }
+  .blk.k-enum { --bk: var(--k-enum); } .blk.k-trait { --bk: var(--k-trait); } .blk.k-module { --bk: var(--k-module); }
+
+  .focus { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr auto; height: 100%; min-height: 0; }
+  .graph { grid-column: 1; grid-row: 1; position: relative; overflow: hidden; }
+  .graph svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .cols { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1.1fr 1fr; }
+  .col { overflow: auto; padding: 14px 10px; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+  .col.mid { justify-content: center; }
+  .colhdr { font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); }
+  .node { font-family: var(--mono); font-size: 12px; border: 1px solid var(--bk, var(--line)); background: var(--card); border-radius: 8px; padding: 6px 10px; cursor: pointer; max-width: 95%; display: flex; gap: 7px; align-items: center; }
+  .node:hover { background: var(--card-hi); border-color: var(--accent); }
+  .node .kd { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--bk, var(--muted)); }
+  .node .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .node .fl { color: var(--muted); font-size: 9.5px; }
+  .node.center { font-size: 14px; padding: 12px 16px; border-width: 2px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--bk, var(--accent)) 18%, transparent); background: var(--panel); }
+  .node.more { border-style: dashed; color: var(--muted); cursor: default; }
+  .empty { color: var(--muted); font-family: var(--mono); font-size: 11px; opacity: .7; }
+
+  .nl { grid-column: 2; grid-row: 1; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 18px; }
+  .nl h2 { font-family: var(--mono); font-size: 16px; margin: 0; color: var(--accent); word-break: break-all; }
+  .nl .sub { color: var(--muted); font-family: var(--mono); font-size: 12px; margin: 4px 0 14px; word-break: break-all; }
+  .nl .doc { font-size: 14px; line-height: 1.6; }
+  .nl .doc.none { color: var(--muted); font-style: italic; }
+  .nl .lbl { color: var(--muted); font-size: 10px; letter-spacing: .09em; text-transform: uppercase; margin: 18px 0 7px; }
+  .nl .blurb { font-size: 12.5px; line-height: 1.5; color: var(--muted); border-left: 2px solid var(--line); padding-left: 10px; }
+  .nl .mini { display: flex; flex-wrap: wrap; gap: 5px; }
+  .nl .mini .m { font-family: var(--mono); font-size: 11px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; cursor: pointer; }
+  .nl .mini .m:hover { border-color: var(--accent); color: var(--accent); }
+  .nl .mini .m .sy { color: var(--accent); }
+  .trace { grid-column: 1 / -1; grid-row: 2; border-top: 1px solid var(--line); background: var(--panel); padding: 9px 16px; display: flex; align-items: center; gap: 8px; overflow-x: auto; }
+  .trace .tl { font-family: var(--mono); font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; flex: none; }
+  .trace .th { font-family: var(--mono); font-size: 11.5px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; cursor: pointer; white-space: nowrap; flex: none; color: var(--fg); }
+  .trace .th:hover { border-color: var(--accent); }
+  .trace .arrow { color: var(--muted); flex: none; }
+  .trace .narr { margin-left: auto; flex: none; }
+
+  .tooltip { position: fixed; z-index: 50; max-width: 320px; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 9px 11px; font-size: 12px; line-height: 1.45; pointer-events: none; display: none; box-shadow: 0 8px 28px rgba(0,0,0,.45); }
+  .tooltip .tn { font-family: var(--mono); font-weight: 600; color: var(--accent); font-size: 11.5px; margin-bottom: 3px; }
+  @media (max-width: 760px) { .focus { grid-template-columns: 1fr; grid-template-rows: 1fr 40% auto; } .nl { grid-column: 1; grid-row: 2; border-left: none; border-top: 1px solid var(--line); } .trace { grid-row: 3; } }
+</style>
 </head>
 <body>
+<div class="app">
   <div class="bar">
-    <span id="nav"></span>
-    <span class="stat" id="stat">Loading&hellip;</span>
+    <span class="brand">Harness Atlas</span><span class="sep">/</span>
+    <nav class="crumbs" id="crumbs"></nav>
+    <span class="toggle" id="toggle" hidden>
+      <button data-mode="refs" class="on">references</button><button data-mode="imports">imports</button>
+    </span>
+    <span class="spacer"></span>
+    <span class="search">
+      <input id="q" placeholder="jump to symbol..." autocomplete="off" spellcheck="false">
+      <div class="results" id="results"></div>
+    </span>
+    <button class="act" id="themeBtn">theme</button>
   </div>
-  <div class="wrap">
-    <div class="stage-wrap"><div class="stage" id="stage"><svg id="wires"></svg></div></div>
-    <aside class="panel" id="panel"><p class="hint">Generating the map&hellip;</p></aside>
-  </div>
-  <script nonce="{{nonce}}">
-    const vscode = acquireVsCodeApi();
-    const PAD = 20, COL = 190, ROW = 32, NW = 160, NH = 24;
-    const SVGNS = "http://www.w3.org/2000/svg";
-    const stage = document.getElementById("stage");
-    const svg = document.getElementById("wires");
-    const panel = document.getElementById("panel");
-    const stat = document.getElementById("stat");
-    const nav = document.getElementById("nav");
-    let fileData = null, pkgData = null, level = "packages";
-    let nodes = [], edges = [], byId = {}, edgeEls = [];
+  <div class="stage" id="stage"><p class="hint">Loading the reference graph&hellip;</p></div>
+</div>
+<div class="tooltip" id="tip"></div>
+<script nonce="{{nonce}}">
+  const stage = document.getElementById('stage');
+  const crumbsEl = document.getElementById('crumbs');
+  const toggleEl = document.getElementById('toggle');
+  const tip = document.getElementById('tip');
+  const qInput = document.getElementById('q');
+  const results = document.getElementById('results');
 
-    window.addEventListener("message", event => {
-      if (event.data && event.data.type === "graph") { fileData = event.data.files; pkgData = event.data.packages; show("packages"); }
+  let NODES = {}, N = [], REFS_OUT = {}, REFS_IN = {}, IMP_OUT = {}, IMP_IN = {}, byDir = {}, byFile = {};
+  let state = { mode: 'root', pkg: null, file: null, focus: null, edgeMode: 'refs', history: [] };
+  const CAP = 14;
+  const KVAR = { function: '--k-function', struct: '--k-struct', class: '--k-class', enum: '--k-enum', trait: '--k-trait', module: '--k-module' };
+  const baseOf = p => p.split('/').pop() || p;
+  const dirName = p => { const c = p.lastIndexOf('/'); return c < 0 ? '(root)' : p.slice(0, c); };
+
+  // Build internal indexes from a `swe-harness graph` (schema v4) object.
+  function boot(g) {
+    N = [];
+    (g.files || []).forEach(f => (f.definitions || []).forEach(d => {
+      N.push({ id: `${f.path}#${d.name}`, file: f.path, pkg: dirName(f.path), name: d.name, kind: d.kind, line: d.line, doc: d.doc || '', blurb: f.blurb || '' });
+    }));
+    N.forEach(n => { NODES[n.id] = n; REFS_OUT[n.id] = []; REFS_IN[n.id] = []; });
+    (g.references || []).forEach(r => {
+      const a = `${r.from_file}#${r.from_symbol}`, b = `${r.to_file}#${r.to_symbol}`;
+      if (NODES[a] && NODES[b]) { REFS_OUT[a].push(b); REFS_IN[b].push(a); }
     });
-    vscode.postMessage({ type: "ready" });
+    (g.edges || []).forEach(e => {
+      (IMP_OUT[e.from] = IMP_OUT[e.from] || []).push({ file: e.to, symbols: e.symbols || [] });
+      (IMP_IN[e.to] = IMP_IN[e.to] || []).push({ file: e.from, symbols: e.symbols || [] });
+    });
+    N.forEach(n => {
+      (byDir[n.pkg] = byDir[n.pkg] || new Set()).add(n.file);
+      (byFile[n.file] = byFile[n.file] || []).push(n);
+    });
+    render();
+  }
 
-    function dirOf(p) { const c = p.lastIndexOf("/"); return c < 0 ? "" : p.slice(0, c); }
-    function baseOf(p) { return p.split("/").pop() || p; }
+  // Data source: a VS Code webview posts the graph; standalone, fetch it.
+  if (typeof acquireVsCodeApi === 'function') {
+    document.getElementById('themeBtn').hidden = true;
+    const api = acquireVsCodeApi();
+    window.addEventListener('message', event => { if (event.data && event.data.type === 'graph') boot(event.data.files); });
+    api.postMessage({ type: 'ready' });
+  } else {
+    fetch('graph.json').then(r => r.json()).then(boot).catch(() => { stage.innerHTML = '<p class="hint">Could not load graph.json.</p>'; });
+  }
 
-    function show(next) {
-      level = next;
-      if (level === "packages") {
-        nodes = pkgData.packages.map(p => ({ id: p.path, label: p.path, kind: "package", files: p.files, defs: p.definitions }));
-        edges = pkgData.edges.map(e => ({ from: e.from, to: e.to, weight: e.weight, symbols: [] }));
-      } else {
-        const members = fileData.files.filter(f => dirOf(f.path) === level);
-        nodes = members.map(f => ({ id: f.path, label: baseOf(f.path), kind: "file", lang: f.language, defList: f.definitions }));
-        const ids = new Set(nodes.map(n => n.id));
-        edges = fileData.edges.filter(e => ids.has(e.from) && ids.has(e.to)).map(e => ({ from: e.from, to: e.to, weight: 1, symbols: e.symbols || [] }));
-      }
-      byId = Object.fromEntries(nodes.map(n => [n.id, n]));
-      layout();
-      render();
-      crumbs();
-      if (level === "packages") {
-        stat.textContent = nodes.length + " packages · " + edges.length + " edges";
-        panel.innerHTML = '<p class="hint">Click a package to open its files.</p>';
-      } else {
-        stat.textContent = level + " · " + nodes.length + " files";
-        panel.innerHTML = '<p class="hint">Select a file to read its constructs.</p>';
-      }
-    }
+  function go(next) { state = { ...state, ...next }; render(); }
+  function focusOn(id, pushHistory = true) {
+    const n = NODES[id]; if (!n) return;
+    if (pushHistory) { const h = state.history.filter(x => x !== id); h.push(id); state.history = h.slice(-24); }
+    state = { ...state, mode: 'focus', pkg: n.pkg, file: n.file, focus: id };
+    render();
+  }
 
-    function layout() {
-      const children = {};
-      nodes.forEach(n => { children[n.id] = []; });
-      edges.forEach(e => { if (children[e.from]) children[e.from].push(e.to); });
-      const incoming = new Set(edges.map(e => e.to));
-      const depth = {}, queue = [];
-      nodes.filter(n => !incoming.has(n.id)).forEach(n => { depth[n.id] = 0; queue.push(n.id); });
-      while (queue.length) { const u = queue.shift(); for (const v of children[u]) { if (depth[v] === undefined) { depth[v] = depth[u] + 1; queue.push(v); } } }
-      const byDepth = {};
-      nodes.forEach(n => { n.depth = depth[n.id] === undefined ? 0 : depth[n.id]; (byDepth[n.depth] = byDepth[n.depth] || []).push(n); });
-      let maxRows = 0, maxDepth = 0;
-      Object.keys(byDepth).forEach(k => {
-        const list = byDepth[k].sort((a, b) => (a.id < b.id ? -1 : 1));
-        list.forEach((n, row) => { n.x = PAD + n.depth * COL; n.y = PAD + row * ROW; });
-        maxRows = Math.max(maxRows, list.length); maxDepth = Math.max(maxDepth, Number(k));
-      });
-      const w = PAD * 2 + maxDepth * COL + NW, h = PAD * 2 + Math.max(1, maxRows) * ROW;
-      stage.style.width = w + "px"; stage.style.height = h + "px";
-      svg.setAttribute("viewBox", "0 0 " + w + " " + h); svg.setAttribute("width", w); svg.setAttribute("height", h);
-    }
+  function render() {
+    renderCrumbs();
+    toggleEl.hidden = state.mode !== 'focus';
+    if (state.mode === 'root') renderRoot();
+    else if (state.mode === 'pkg') renderPkg();
+    else if (state.mode === 'file') renderFileList();
+    else renderFocus();
+  }
 
-    function render() {
-      svg.innerHTML = "";
-      stage.querySelectorAll(".node").forEach(e => e.remove());
-      edgeEls = edges.map(e => {
-        const a = byId[e.from], b = byId[e.to];
-        const line = document.createElementNS(SVGNS, "line");
-        line.setAttribute("x1", a.x + NW); line.setAttribute("y1", a.y + NH / 2);
-        line.setAttribute("x2", b.x); line.setAttribute("y2", b.y + NH / 2);
-        line.setAttribute("class", "edge");
-        line.setAttribute("stroke-width", 1 + Math.min(e.weight, 10) * 0.25);
-        line.dataset.from = e.from; line.dataset.to = e.to;
-        svg.appendChild(line); return line;
-      });
-      nodes.forEach(n => {
-        const el = document.createElement("button");
-        el.className = "node"; el.style.left = n.x + "px"; el.style.top = n.y + "px"; el.style.width = NW + "px";
-        el.innerHTML = '<span>' + n.label + '</span><span class="sub">' + (n.kind === "package" ? n.files + " files" : n.lang) + "</span>";
-        el.addEventListener("click", () => onClick(n));
-        stage.appendChild(el); n.el = el;
-      });
-    }
+  function renderCrumbs() {
+    const parts = [{ label: 'architecture', go: { mode: 'root', pkg: null, file: null, focus: null } }];
+    if (state.pkg) parts.push({ label: state.pkg, go: { mode: 'pkg', pkg: state.pkg, file: null, focus: null } });
+    if (state.file) parts.push({ label: baseOf(state.file), go: { mode: 'file', pkg: state.pkg, file: state.file, focus: null } });
+    if (state.mode === 'focus' && state.focus) parts.push({ label: NODES[state.focus].name, go: null });
+    crumbsEl.innerHTML = '';
+    parts.forEach((p, i) => {
+      if (i) { const s = document.createElement('span'); s.className = 'sep'; s.textContent = '>'; crumbsEl.appendChild(s); }
+      const b = document.createElement('button');
+      b.className = 'crumb' + (i === parts.length - 1 ? ' here' : '');
+      b.textContent = p.label;
+      if (p.go) b.onclick = () => go(p.go);
+      crumbsEl.appendChild(b);
+    });
+  }
 
-    function onClick(n) { if (level === "packages") { show(n.id); } else { select(n.id); } }
+  function renderRoot() {
+    const dirs = Object.keys(byDir).sort();
+    const grid = el('div', 'cards');
+    dirs.forEach(dir => {
+      const filesN = byDir[dir].size;
+      const defs = N.filter(n => n.pkg === dir);
+      const kinds = {}; defs.forEach(d => kinds[d.kind] = (kinds[d.kind] || 0) + 1);
+      const bars = Object.entries(kinds).map(([k, v]) => `<i style="flex:${v};background:var(${KVAR[k] || '--muted'})"></i>`).join('');
+      const c = el('div', 'card');
+      c.innerHTML = `<div class="nm">${dir}</div><div class="meta">${filesN} files · ${defs.length} symbols</div><div class="bars">${bars}</div>`;
+      c.onclick = () => go({ mode: 'pkg', pkg: dir, file: null, focus: null });
+      grid.appendChild(c);
+    });
+    setStage(pad(grid));
+  }
 
-    function select(id) {
-      const n = byId[id]; if (!n) { return; }
-      const deps = edges.filter(e => e.from === id);
-      const usedBy = edges.filter(e => e.to === id);
-      const touch = new Set([id, ...deps.map(e => e.to), ...usedBy.map(e => e.from)]);
-      edgeEls.forEach(line => { const on = line.dataset.from === id || line.dataset.to === id; line.classList.toggle("lit", on); line.classList.toggle("dim", !on); });
-      nodes.forEach(m => { m.el.classList.toggle("active", m.id === id); m.el.classList.toggle("dim", !touch.has(m.id)); });
-      n.el.scrollIntoView({ block: "nearest", inline: "nearest" });
-      const chip = e => '<span>' + baseOf(e.to) + (e.symbols && e.symbols.length ? " (" + e.symbols.join(", ") + ")" : "") + "</span>";
-      const used = edges.filter(e => e.from === id).map(chip).join("") || '<span class="k">none</span>';
-      const by = usedBy.map(e => '<span>' + baseOf(e.from) + "</span>").join("") || '<span class="k">none</span>';
-      const defs = n.defList && n.defList.length
-        ? '<div class="defs">' + n.defList.map(d => '<div class="d"><span>' + d.name + '</span><span class="k">' + d.kind + " · L" + d.line + "</span></div>").join("") + "</div>"
-        : '<p class="hint">No top-level constructs.</p>';
-      panel.innerHTML = "<h3>" + n.label + '</h3><div class="path">' + n.id + '</div><div class="meta">' + n.lang + " · " + n.defList.length + " constructs</div>"
-        + '<div class="rel"><div class="lbl">Imports</div><div class="vals">' + used + "</div></div>"
-        + '<div class="rel"><div class="lbl">Imported by</div><div class="vals">' + by + "</div></div>" + defs;
-    }
+  function renderPkg() {
+    const files = [...byDir[state.pkg]].sort();
+    const wrap = el('div', 'files');
+    files.forEach(fp => {
+      const defs = byFile[fp] || [];
+      const box = el('div', 'fbox');
+      const head = el('div', 'fh');
+      head.innerHTML = `<span class="fn">${baseOf(fp)}</span><span class="ct">${defs.length}</span>`;
+      head.onclick = () => go({ mode: 'file', pkg: state.pkg, file: fp, focus: null });
+      box.appendChild(head);
+      const blocks = el('div', 'blocks');
+      defs.forEach(d => { const b = el('div', 'blk k-' + d.kind); b.textContent = d.name; b.onclick = () => focusOn(d.id); hover(b, d.id); blocks.appendChild(b); });
+      box.appendChild(blocks);
+      wrap.appendChild(box);
+    });
+    setStage(pad(wrap));
+  }
 
-    function crumbs() {
-      nav.innerHTML = level === "packages"
-        ? '<button disabled>Packages</button>'
-        : '<button id="top">Packages</button> <span class="sep">&rsaquo;</span> ' + level;
-      const top = document.getElementById("top");
-      if (top) { top.addEventListener("click", () => show("packages")); }
-    }
-  </script>
+  function renderFileList() {
+    const defs = byFile[state.file] || [];
+    const wrap = el('div', 'files');
+    const box = el('div', 'fbox'); box.style.maxWidth = '640px';
+    const head = el('div', 'fh'); head.style.cursor = 'default'; head.innerHTML = `<span class="fn">${baseOf(state.file)}</span><span class="ct">${defs.length} symbols</span>`;
+    box.appendChild(head);
+    const blurb = defs[0] && defs[0].blurb;
+    if (blurb) { const bl = el('div'); bl.style.cssText = 'padding:10px 12px;color:var(--muted);font-size:12.5px;line-height:1.5;border-bottom:1px solid var(--line-soft)'; bl.textContent = blurb; box.appendChild(bl); }
+    const blocks = el('div', 'blocks');
+    defs.forEach(d => { const b = el('div', 'blk k-' + d.kind); b.textContent = d.name; b.onclick = () => focusOn(d.id); hover(b, d.id); blocks.appendChild(b); });
+    box.appendChild(blocks); wrap.appendChild(box);
+    setStage(pad(wrap));
+  }
+
+  // ---- The focus graph (references or imports) ----
+  function renderFocus() {
+    if (state.edgeMode === 'imports') return renderFocusImports();
+    const id = state.focus, c = NODES[id];
+    const callers = dedupe(REFS_IN[id]).filter(x => NODES[x]);
+    const callees = dedupe(REFS_OUT[id]).filter(x => NODES[x]);
+    const root = el('div', 'focus');
+    const graph = el('div', 'graph');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    graph.appendChild(svg);
+    const cols = el('div', 'cols');
+    cols.appendChild(symCol('used by →', callers));
+    cols.appendChild(midCol(c.name, c.kind, `${c.kind} · ${baseOf(c.file)}:${c.line}`));
+    cols.appendChild(symCol('→ uses', callees));
+    graph.appendChild(cols);
+    root.appendChild(graph);
+    root.appendChild(nlSymbol(c, callers, callees));
+    root.appendChild(traceStrip());
+    stage.innerHTML = ''; stage.appendChild(root);
+    requestAnimationFrame(() => drawConnectors(svg, graph));
+  }
+
+  function renderFocusImports() {
+    const id = state.focus, c = NODES[id], file = c.file;
+    const importers = (IMP_IN[file] || []);
+    const imports = (IMP_OUT[file] || []);
+    const root = el('div', 'focus');
+    const graph = el('div', 'graph');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    graph.appendChild(svg);
+    const cols = el('div', 'cols');
+    cols.appendChild(fileCol('imported by →', importers));
+    cols.appendChild(midCol(baseOf(file), 'module', `file · ${file}`));
+    cols.appendChild(fileCol('→ imports', imports));
+    graph.appendChild(cols);
+    root.appendChild(graph);
+    root.appendChild(nlFile(file, c.blurb, importers, imports));
+    root.appendChild(traceStrip());
+    stage.innerHTML = ''; stage.appendChild(root);
+    requestAnimationFrame(() => drawConnectors(svg, graph));
+  }
+
+  function symCol(title, ids) {
+    const col = el('div', 'col');
+    const h = el('div', 'colhdr'); h.textContent = title; col.appendChild(h);
+    if (!ids.length) { const e = el('div', 'empty'); e.textContent = 'none in this codebase'; col.appendChild(e); return col; }
+    ids.slice(0, CAP).forEach(nid => col.appendChild(symNode(nid, title.includes('uses') ? 'out' : 'in')));
+    if (ids.length > CAP) addMore(col, ids.length - CAP);
+    return col;
+  }
+  function fileCol(title, entries) {
+    const col = el('div', 'col');
+    const h = el('div', 'colhdr'); h.textContent = title; col.appendChild(h);
+    if (!entries.length) { const e = el('div', 'empty'); e.textContent = 'none in this scan'; col.appendChild(e); return col; }
+    entries.slice(0, CAP).forEach(en => col.appendChild(fileNode(en, title.includes('imports') ? 'out' : 'in')));
+    if (entries.length > CAP) addMore(col, entries.length - CAP);
+    return col;
+  }
+  function addMore(col, n) { const m = el('div', 'node more'); m.textContent = `+${n} more`; col.appendChild(m); }
+
+  function midCol(name, kind, subline) {
+    const col = el('div', 'col mid');
+    const node = el('div', 'node center k-' + kind); node.dataset.anchor = 'center';
+    node.style.setProperty('--bk', `var(${KVAR[kind] || '--accent'})`);
+    node.innerHTML = `<span class="kd"></span><span class="nm">${name}</span>`;
+    col.appendChild(node);
+    const f = el('div'); f.style.cssText = 'font-family:var(--mono);font-size:10px;color:var(--muted);margin-top:4px'; f.textContent = subline;
+    col.appendChild(f);
+    return col;
+  }
+  function symNode(nid, side) {
+    const n = NODES[nid];
+    const node = el('div', 'node k-' + n.kind); node.dataset.node = nid; node.dataset.side = side;
+    node.style.setProperty('--bk', `var(${KVAR[n.kind] || '--muted'})`);
+    node.innerHTML = `<span class="kd"></span><span class="nm">${n.name}</span> <span class="fl">${baseOf(n.file)}</span>`;
+    node.onclick = () => focusOn(nid);
+    hover(node, nid);
+    return node;
+  }
+  function fileNode(entry, side) {
+    const node = el('div', 'node k-module'); node.dataset.node = entry.file; node.dataset.side = side;
+    node.style.setProperty('--bk', 'var(--edge-imp)');
+    const syms = entry.symbols && entry.symbols.length ? ` <span class="fl">${entry.symbols.join(', ')}</span>` : '';
+    node.innerHTML = `<span class="kd"></span><span class="nm">${baseOf(entry.file)}</span>${syms}`;
+    node.onclick = () => { const first = (byFile[entry.file] || [])[0]; if (first) focusOn(first.id); };
+    node.addEventListener('mousemove', e => showTip(`${entry.file}`, entry.symbols && entry.symbols.length ? `uses: ${entry.symbols.join(', ')}` : 'no named symbols on this edge', e));
+    node.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+    return node;
+  }
+
+  function drawConnectors(svg, graph) {
+    const base = graph.getBoundingClientRect();
+    const center = graph.querySelector('[data-anchor="center"]');
+    if (!center) return;
+    const cr = center.getBoundingClientRect();
+    const cxl = cr.left - base.left, cxr = cr.right - base.left, cyc = cr.top - base.top + cr.height / 2;
+    svg.innerHTML = '';
+    graph.querySelectorAll('[data-node]').forEach(node => {
+      const r = node.getBoundingClientRect();
+      const y = r.top - base.top + r.height / 2;
+      const isOut = node.dataset.side === 'out';
+      const x1 = isOut ? cxr : (r.right - base.left);
+      const x2 = isOut ? (r.left - base.left) : cxl;
+      const y1 = isOut ? cyc : y, y2 = isOut ? y : cyc;
+      const dx = Math.max(30, Math.abs(x2 - x1) * 0.5);
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', `M ${x1} ${y1} C ${x1 + (isOut ? dx : -dx)} ${y1}, ${x2 - (isOut ? dx : -dx)} ${y2}, ${x2} ${y2}`);
+      p.setAttribute('stroke', state.edgeMode === 'imports' ? 'var(--edge-imp)' : 'var(--edge-ref)');
+      p.setAttribute('fill', 'none'); p.setAttribute('stroke-width', '1.3'); p.setAttribute('opacity', '.55');
+      svg.appendChild(p);
+    });
+  }
+
+  function nlSymbol(c, callers, callees) {
+    const nl = el('div', 'nl');
+    const doc = c.doc ? `<p class="doc">${esc(c.doc)}</p>` : `<p class="doc none">No doc comment on this symbol.</p>`;
+    const list = ids => ids.slice(0, 24).map(i => `<span class="m" data-go="${i}">${NODES[i].name}</span>`).join('') || '<span class="empty">none</span>';
+    nl.innerHTML = `<h2>${c.name}</h2><div class="sub">${c.kind} · ${c.file}:${c.line}</div>${doc}` +
+      (c.blurb ? `<div class="lbl">Module</div><div class="blurb">${esc(c.blurb)}</div>` : '') +
+      `<div class="lbl">Uses (${callees.length})</div><div class="mini">${list(callees)}</div>` +
+      `<div class="lbl">Used by (${callers.length})</div><div class="mini">${list(callers)}</div>`;
+    nl.querySelectorAll('[data-go]').forEach(m => m.onclick = () => focusOn(m.dataset.go));
+    return nl;
+  }
+  function nlFile(file, blurb, importers, imports) {
+    const nl = el('div', 'nl');
+    const chips = entries => entries.map(e => `<span class="m" data-file="${e.file}">${baseOf(e.file)}${e.symbols && e.symbols.length ? ` <span class="sy">${e.symbols.join(', ')}</span>` : ''}</span>`).join('') || '<span class="empty">none</span>';
+    nl.innerHTML = `<h2>${baseOf(file)}</h2><div class="sub">file · ${file}</div>` +
+      (blurb ? `<p class="doc">${esc(blurb)}</p>` : '<p class="doc none">No module blurb.</p>') +
+      `<div class="lbl">Imports (${imports.length})</div><div class="mini">${chips(imports)}</div>` +
+      `<div class="lbl">Imported by (${importers.length})</div><div class="mini">${chips(importers)}</div>`;
+    nl.querySelectorAll('[data-file]').forEach(m => m.onclick = () => { const first = (byFile[m.dataset.file] || [])[0]; if (first) focusOn(first.id); });
+    return nl;
+  }
+
+  function traceStrip() {
+    const t = el('div', 'trace');
+    const l = el('span', 'tl'); l.textContent = 'trail'; t.appendChild(l);
+    if (!state.history.length) { const e = el('span', 'empty'); e.textContent = 'your jumps appear here'; t.appendChild(e); return t; }
+    state.history.forEach((id, i) => {
+      if (i) { const a = el('span', 'arrow'); a.textContent = '→'; t.appendChild(a); }
+      const h = el('button', 'th'); h.textContent = NODES[id].name;
+      if (id === state.focus) h.style.borderColor = 'var(--accent)';
+      h.onclick = () => focusOn(id, false);
+      t.appendChild(h);
+    });
+    if (state.history.length > 1) { const n = el('button', 'th narr'); n.textContent = 'narrate trail'; n.onclick = narrate; t.appendChild(n); }
+    return t;
+  }
+  function narrate() {
+    const steps = state.history.map((id, i) => { const n = NODES[id]; return `${i + 1}. ${n.name} — ${n.doc || `(${n.kind}, no doc comment)`}`; });
+    alert('Trail through the code:\n\n' + steps.join('\n\n'));
+  }
+
+  // toggle
+  toggleEl.querySelectorAll('button').forEach(b => b.onclick = () => {
+    state.edgeMode = b.dataset.mode;
+    toggleEl.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    if (state.mode === 'focus') renderFocus();
+  });
+
+  // search
+  qInput.addEventListener('input', () => {
+    const q = qInput.value.trim().toLowerCase();
+    if (!q) { results.classList.remove('on'); return; }
+    const hits = N.filter(n => n.name.toLowerCase().includes(q)).slice(0, 40);
+    results.innerHTML = hits.map(n => `<div class="r" data-go="${n.id}"><span class="kd" style="background:var(${KVAR[n.kind] || '--muted'})"></span><span>${n.name}</span><span class="f">${baseOf(n.file)}</span></div>`).join('') || '<div class="r"><span class="empty">no match</span></div>';
+    results.classList.add('on');
+    results.querySelectorAll('[data-go]').forEach(r => r.onclick = () => { results.classList.remove('on'); qInput.value = ''; focusOn(r.dataset.go); });
+  });
+  document.addEventListener('click', e => { if (!e.target.closest('.search')) results.classList.remove('on'); });
+
+  function hover(elm, id) {
+    elm.addEventListener('mousemove', e => { const n = NODES[id]; showTip(`${n.name} · ${n.kind}`, n.doc || 'no doc comment', e); });
+    elm.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+  }
+  function showTip(title, body, e) {
+    tip.innerHTML = `<div class="tn">${esc(title)}</div>${esc(body)}`;
+    tip.style.display = 'block';
+    tip.style.left = Math.min(e.clientX + 14, innerWidth - 340) + 'px';
+    tip.style.top = Math.min(e.clientY + 14, innerHeight - 120) + 'px';
+  }
+
+  function el(tag, cls) { const e = document.createElement(tag); if (cls) e.className = cls; return e; }
+  function pad(child) { const p = el('div', 'pad'); p.appendChild(child); return p; }
+  function dedupe(a) { return [...new Set(a)]; }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function setStage(node) { stage.innerHTML = ''; stage.appendChild(node); }
+
+  const rootEl = document.documentElement;
+  try { const s = localStorage.getItem('atlas-theme'); if (s) rootEl.setAttribute('data-theme', s); } catch (_) {}
+  document.getElementById('themeBtn').onclick = () => {
+    const dark = !(rootEl.getAttribute('data-theme') === 'dark' || (rootEl.getAttribute('data-theme') !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches));
+    const next = dark ? 'dark' : 'light'; rootEl.setAttribute('data-theme', next);
+    try { localStorage.setItem('atlas-theme', next); } catch (_) {}
+  };
+  window.addEventListener('resize', () => { if (state.mode === 'focus') renderFocus(); });
+</script>
 </body>
 </html>

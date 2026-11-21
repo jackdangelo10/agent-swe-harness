@@ -1,6 +1,8 @@
-// Harness Atlas VS Code extension: run `swe-harness graph` on the open workspace and render the
-// resulting semantic graph (packages -> files -> definitions) in a webview panel. The extension
-// owns no analysis of its own; the JSON export from the binary is the seam (ADR 0006).
+// Harness Atlas VS Code extension: run `swe-harness graph` on the open workspace and render it as a
+// reference explorer in a webview panel - drill packages -> files -> symbols, then a focus graph of
+// a symbol's references (what uses it / what it uses) with its doc comment. The extension owns no
+// analysis of its own; the JSON export (schema v4, including references) from the binary is the
+// seam (ADR 0006). It posts that JSON to the webview, which renders it.
 
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
