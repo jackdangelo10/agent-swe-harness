@@ -40,7 +40,13 @@ Colors follow your VS Code theme.
 
 - `swe-harness.binary` - path to the `swe-harness` binary (default: `swe-harness`).
 
+## Live refresh
+
+The map updates itself: saving a `.rs`, `.py`, or `.gd` file re-runs `swe-harness graph` and
+re-posts it to the panel, keeping you on the symbol you were looking at. Saves are debounced so a
+burst collapses into one regeneration.
+
 ## Status
 
-First cut: on-command, builds from source via `F5`. Not yet: live refresh on save, esbuild
-bundling, and marketplace packaging.
+Builds from source via `F5`, on-command, with live refresh on save. Not yet: esbuild bundling and
+marketplace packaging (needs a publisher id and a license).

@@ -158,9 +158,11 @@
   const baseOf = p => p.split('/').pop() || p;
   const dirName = p => { const c = p.lastIndexOf('/'); return c < 0 ? '(root)' : p.slice(0, c); };
 
-  // Build internal indexes from a `swe-harness graph` (schema v4) object.
+  // Build internal indexes from a `swe-harness graph` (schema v4) object. Re-entrant: a live
+  // refresh calls this again with a fresh graph, so every index is reset first and the current
+  // view is preserved when its targets still exist (so a save does not throw you back to the top).
   function boot(g) {
-    N = [];
+    NODES = {}; N = []; REFS_OUT = {}; REFS_IN = {}; IMP_OUT = {}; IMP_IN = {}; byDir = {}; byFile = {};
     (g.files || []).forEach(f => (f.definitions || []).forEach(d => {
       N.push({ id: `${f.path}#${d.name}`, file: f.path, pkg: dirName(f.path), name: d.name, kind: d.kind, line: d.line, doc: d.doc || '', blurb: f.blurb || '' });
     }));
@@ -177,7 +179,20 @@
       (byDir[n.pkg] = byDir[n.pkg] || new Set()).add(n.file);
       (byFile[n.file] = byFile[n.file] || []).push(n);
     });
+    validateState();
     render();
+  }
+
+  // After a refresh, drop any view target that no longer exists so render() never dereferences a
+  // stale symbol, falling back to the nearest still-valid level.
+  function validateState() {
+    state.history = state.history.filter(id => NODES[id]);
+    if (state.focus && !NODES[state.focus]) state.focus = null;
+    if (state.file && !byFile[state.file]) state.file = null;
+    if (state.pkg && !byDir[state.pkg]) state.pkg = null;
+    if (state.mode === 'focus' && !state.focus) state.mode = state.file ? 'file' : state.pkg ? 'pkg' : 'root';
+    if (state.mode === 'file' && !state.file) state.mode = state.pkg ? 'pkg' : 'root';
+    if (state.mode === 'pkg' && !state.pkg) state.mode = 'root';
   }
 
   // Data source: a VS Code webview posts the graph; standalone, fetch it.
