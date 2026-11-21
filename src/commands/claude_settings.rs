@@ -2,7 +2,9 @@
 //!
 //! `init` writes a fresh settings file when none exists and otherwise merges the hooks into
 //! the existing one, keeping the user's own hooks and settings and never duplicating on a
-//! re-run. `uninstall` reverses the merge. Keeping this in one module gives install and
+//! re-run. The merge also self-heals: a harness hook already present but whose matcher has
+//! drifted from the canonical set is reconciled in place, so an old install comes current on a
+//! plain re-run. `uninstall` reverses the merge. Keeping this in one module gives install and
 //! uninstall a single definition of what the harness adds and removes.
 
 use anyhow::{bail, Result};
@@ -19,6 +21,22 @@ const HARNESS_HOOKS: &[(&str, Option<&str>, &str)] = &[
 /// The substring that marks a command hook as the harness's own.
 const HARNESS_COMMAND: &str = "swe-harness hook";
 
+/// How a merge changed the settings.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MergeStats {
+    /// Harness hooks that were absent and have been added.
+    pub added: usize,
+    /// Harness hooks that were present but whose matcher drifted and has been reconciled.
+    pub healed: usize,
+}
+
+impl MergeStats {
+    /// Whether the merge left the settings unchanged (nothing added or reconciled).
+    pub fn is_noop(self) -> bool {
+        self.added == 0 && self.healed == 0
+    }
+}
+
 /// Pretty-printed settings JSON containing only the harness hooks, for a fresh install.
 pub fn fresh_settings() -> String {
     let mut settings = json!({});
@@ -29,15 +47,16 @@ pub fn fresh_settings() -> String {
 
 /// Merge the harness hooks into existing settings JSON.
 ///
-/// Returns the new text and how many hooks were added (zero when already present, so a
-/// re-run is idempotent). Errors only when the input is not a JSON object.
-pub fn merge(settings_json: &str) -> Result<(String, usize)> {
+/// Returns the new text and how the merge changed it: hooks added, and harness hooks whose
+/// matcher had drifted from the canonical set and were reconciled. Both are zero when nothing
+/// changed, so a re-run is idempotent. Errors only when the input is not a JSON object.
+pub fn merge(settings_json: &str) -> Result<(String, MergeStats)> {
     let mut settings: Value = serde_json::from_str(settings_json)?;
     if !settings.is_object() {
         bail!("settings.json is not a JSON object");
     }
-    let added = merge_into(&mut settings);
-    Ok((format!("{}\n", serde_json::to_string_pretty(&settings)?), added))
+    let stats = merge_into(&mut settings);
+    Ok((format!("{}\n", serde_json::to_string_pretty(&settings)?), stats))
 }
 
 /// Remove the harness hooks from existing settings JSON.
@@ -50,30 +69,38 @@ pub fn remove(settings_json: &str) -> Result<(String, usize)> {
     Ok((format!("{}\n", serde_json::to_string_pretty(&settings)?), removed))
 }
 
-/// Add each harness hook to the settings object if absent; return how many were added.
-fn merge_into(settings: &mut Value) -> usize {
+/// Add each harness hook that is absent, and reconcile the matcher of one already present but
+/// drifted; return the counts of each.
+fn merge_into(settings: &mut Value) -> MergeStats {
+    let mut stats = MergeStats::default();
     let obj = match settings.as_object_mut() {
         Some(obj) => obj,
-        None => return 0,
+        None => return stats,
     };
     let hooks = match obj.entry("hooks").or_insert_with(|| json!({})).as_object_mut() {
         Some(hooks) => hooks,
-        None => return 0,
+        None => return stats,
     };
-    let mut added = 0;
     for (event, matcher, command) in HARNESS_HOOKS {
         let array = match hooks.entry(*event).or_insert_with(|| json!([])).as_array_mut() {
             Some(array) => array,
             None => continue,
         };
-        // Idempotency: do not add a hook whose command is already present.
-        if array.iter().any(|entry| has_command(entry, command)) {
+        // An existing harness entry for this command is reconciled, not duplicated.
+        if let Some(entry) = array.iter_mut().find(|entry| has_command(entry, command)) {
+            // Self-heal: a harness-owned entry whose matcher drifted (e.g. Bash -> Bash|PowerShell)
+            // is brought to the canonical matcher. A mixed entry (shared with a user command) is
+            // left alone so we never rewrite the matcher the user chose for their own hook.
+            if is_harness_owned(entry) && !matcher_matches(entry, matcher) {
+                set_matcher(entry, matcher);
+                stats.healed += 1;
+            }
             continue;
         }
         array.push(hook_entry(matcher, command));
-        added += 1;
+        stats.added += 1;
     }
-    added
+    stats
 }
 
 /// Remove harness hook entries from every event array; prune empty arrays and the hooks key.
@@ -121,6 +148,40 @@ fn has_command(entry: &Value, command: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether every command hook in this entry is a harness command, so its matcher is ours to
+/// reconcile. A non-empty entry that mixes in a user command is not owned.
+fn is_harness_owned(entry: &Value) -> bool {
+    entry
+        .get("hooks")
+        .and_then(Value::as_array)
+        .map(|hooks| {
+            !hooks.is_empty()
+                && hooks.iter().all(|h| {
+                    h.get("command").and_then(Value::as_str).map(|c| c.contains(HARNESS_COMMAND)).unwrap_or(false)
+                })
+        })
+        .unwrap_or(false)
+}
+
+/// Whether this entry's matcher already equals the canonical one (both absent, or equal strings).
+fn matcher_matches(entry: &Value, matcher: &Option<&str>) -> bool {
+    entry.get("matcher").and_then(Value::as_str) == *matcher
+}
+
+/// Set this entry's matcher to the canonical value in place, or remove it when there is none.
+fn set_matcher(entry: &mut Value, matcher: &Option<&str>) {
+    if let Some(obj) = entry.as_object_mut() {
+        match matcher {
+            Some(value) => {
+                obj.insert("matcher".to_string(), json!(value));
+            }
+            None => {
+                obj.remove("matcher");
+            }
+        }
+    }
+}
+
 /// Whether an event entry is one the harness installed (any `swe-harness hook` command).
 fn is_harness_entry(entry: &Value) -> bool {
     entry
@@ -150,21 +211,60 @@ mod tests {
         assert!(hooks.contains_key("SessionStart"));
     }
 
-    /// Merging into empty settings adds three hooks, and a re-merge adds none (idempotent).
+    /// Merging into empty settings adds four hooks, and a re-merge changes nothing (idempotent).
     #[test]
     fn merge_is_idempotent() {
-        let (once, added) = merge("{}").expect("merge");
-        assert_eq!(added, 4);
+        let (once, stats) = merge("{}").expect("merge");
+        assert_eq!(stats.added, 4);
+        assert_eq!(stats.healed, 0);
         let (_twice, again) = merge(&once).expect("re-merge");
-        assert_eq!(again, 0, "re-running adds nothing");
+        assert!(again.is_noop(), "re-running changes nothing");
+    }
+
+    /// A harness hook whose matcher drifted (old Bash-only PreToolUse) is reconciled, not duplicated.
+    #[test]
+    fn merge_heals_a_drifted_matcher() {
+        let old = r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"swe-harness hook pre-tool-use"}]}]}}"#;
+        let (merged, stats) = merge(old).expect("merge");
+        // The stale matcher is healed; the other three hooks are added.
+        assert_eq!(stats.healed, 1);
+        assert_eq!(stats.added, 3);
+        let value: Value = serde_json::from_str(&merged).expect("json");
+        let pre = value["hooks"]["PreToolUse"].as_array().expect("array");
+        assert_eq!(pre.len(), 1, "no duplicate PreToolUse entry");
+        assert_eq!(pre[0]["matcher"], "Bash|PowerShell");
+        // A second merge is now a no-op.
+        assert!(merge(&merged).expect("re-merge").1.is_noop());
+    }
+
+    /// A mixed entry (harness command sharing an entry with a user command) is never matcher-rewritten.
+    #[test]
+    fn merge_leaves_mixed_entry_alone() {
+        let mixed = r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"swe-harness hook pre-tool-use"},{"type":"command","command":"my-guard"}]}]}}"#;
+        let (merged, stats) = merge(mixed).expect("merge");
+        assert_eq!(stats.healed, 0, "a mixed entry is never healed");
+        let value: Value = serde_json::from_str(&merged).expect("json");
+        assert_eq!(value["hooks"]["PreToolUse"][0]["matcher"], "Bash", "user matcher preserved");
+    }
+
+    /// A canonical no-matcher hook (Stop) that drifted to carry a matcher is healed by removing it.
+    #[test]
+    fn merge_heals_a_spurious_matcher() {
+        let drifted = r#"{"hooks":{"Stop":[{"matcher":"Bash","hooks":[{"type":"command","command":"swe-harness hook stop"}]}]}}"#;
+        let (merged, stats) = merge(drifted).expect("merge");
+        assert_eq!(stats.healed, 1, "the spurious matcher is removed");
+        let value: Value = serde_json::from_str(&merged).expect("json");
+        let stop = value["hooks"]["Stop"].as_array().expect("array");
+        assert_eq!(stop.len(), 1, "no duplicate Stop entry");
+        assert!(stop[0].get("matcher").is_none(), "Stop has no matcher after healing");
     }
 
     /// Merging preserves the user's existing hooks and other settings.
     #[test]
     fn merge_preserves_user_config() {
         let user = r#"{"permissions":{"allow":["Bash"]},"hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"my-linter"}]}]}}"#;
-        let (merged, added) = merge(user).expect("merge");
-        assert_eq!(added, 4);
+        let (merged, stats) = merge(user).expect("merge");
+        assert_eq!(stats.added, 4);
         let value: Value = serde_json::from_str(&merged).expect("json");
         // The user's permissions are intact.
         assert!(value.get("permissions").is_some());

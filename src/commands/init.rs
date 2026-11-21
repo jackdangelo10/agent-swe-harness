@@ -131,10 +131,15 @@ fn install_hook_settings(base: &Path) -> Result<()> {
     // Merge the hooks into the existing settings, idempotently.
     let existing = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     match claude_settings::merge(&existing) {
-        Ok((_, 0)) => println!("  skip   .claude/settings.json (harness hooks already present)"),
-        Ok((merged, added)) => {
+        Ok((_, stats)) if stats.is_noop() => {
+            println!("  skip   .claude/settings.json (harness hooks already present)")
+        }
+        Ok((merged, stats)) => {
             std::fs::write(&path, merged).with_context(|| format!("writing {}", path.display()))?;
-            println!("  merge  .claude/settings.json (+{added} hook(s), existing settings kept)");
+            println!(
+                "  merge  .claude/settings.json (+{} hook(s), {} matcher(s) reconciled, existing settings kept)",
+                stats.added, stats.healed
+            );
         }
         Err(error) => {
             println!("  skip   .claude/settings.json ({error}); merge the hooks by hand");
