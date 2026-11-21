@@ -175,12 +175,9 @@ fn gate_from_record(record: Option<&Record>, current: &str) -> Gate {
     if record.fingerprint != current {
         return Gate::Missing;
     }
-    // Strict gate: only a harness-produced (attested) record counts, so a pasted manual seal does
-    // not satisfy it - the verdicts must come from `verify run`.
-    if !record.attested {
-        return Gate::Missing;
-    }
-    // The sealed verdict maps one-to-one onto the gate.
+    // The main gate is trusted-optional: a passing record satisfies it whether it was produced by
+    // `verify run` (attested) or sealed from the swe-verify skill's agents. The merge gate keeps
+    // the attestation requirement itself (see `lane_gate`), where unseen lane changes enter main.
     match record.verdict {
         Verdict::Pass => Gate::Pass,
         Verdict::Blocked => Gate::Blocked,
@@ -368,11 +365,11 @@ mod tests {
         assert_eq!(gate_from_record(Some(&record("abc", Verdict::Blocked)), "abc"), Gate::Blocked);
     }
 
-    /// A matching record that is not attested (a manual paste) does not satisfy the strict gate.
+    /// The main gate is trusted-optional: a passing record satisfies it whether attested or not.
     #[test]
-    fn gate_requires_attestation() {
+    fn gate_accepts_unattested_record() {
         let mut unattested = record("abc", Verdict::Pass);
         unattested.attested = false;
-        assert_eq!(gate_from_record(Some(&unattested), "abc"), Gate::Missing);
+        assert_eq!(gate_from_record(Some(&unattested), "abc"), Gate::Pass);
     }
 }

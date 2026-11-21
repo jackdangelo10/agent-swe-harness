@@ -71,7 +71,7 @@ id = "typing"
 model = "haiku"
 may_block = false
 deterministically_confirmed = false
-rubric = "Strong typing everywhere the language allows; no any / Any / interface{} escape hatches."
+rubric = "Fail ONLY for an actual escape hatch (any, Any, interface{}, an untyped dynamic value) used where a concrete type was available. A string or JSON boundary that is parsed into a typed value is fine; do NOT flag stylistic preferences (newtypes over &str, tuples over structs). No escape hatch means pass."
 
 [[dimension]]
 id = "comments"
@@ -99,7 +99,7 @@ id = "tests"
 model = "haiku"
 may_block = false
 deterministically_confirmed = false
-rubric = "New non-trivial logic ships with colocated tests that exercise its branches."
+rubric = "New non-trivial DECISION logic ships with colocated tests exercising its branches. Do NOT demand unit tests of thin I/O wrappers (a git/process/stdin/network call) or of code that spawns live agents or subprocesses - those are covered by integration/e2e and by testing the pure logic they call. Fail only when real decision logic is genuinely untested."
 
 [[dimension]]
 id = "deps"

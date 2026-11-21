@@ -38,6 +38,11 @@ pub fn lane_gate(workspace: &str, sha: &str) -> Gate {
     let record = std::fs::read_to_string(lane_record_path(workspace, sha))
         .ok()
         .and_then(|text| toml::from_str::<Record>(&text).ok());
+    // The merge gate stays strict: only an attested (verify lane) record admits a lane, even though
+    // the main gate no longer requires attestation.
+    if record.as_ref().map(|record| !record.attested).unwrap_or(false) {
+        return Gate::Missing;
+    }
     gate_from_record(record.as_ref(), sha)
 }
 
@@ -180,6 +185,21 @@ mod tests {
         assert_eq!(lane_gate(workspace, sha), Gate::Fail);
         seal_lane(workspace, sha, &[verdict("a", Verdict::Blocked)]).expect("seal blocked");
         assert_eq!(lane_gate(workspace, sha), Gate::Blocked);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The merge gate stays strict: an unattested lane record does not admit the lane.
+    #[test]
+    fn lane_gate_rejects_an_unattested_record() {
+        let root = temp_dir("unattested");
+        let workspace = root.join("ai_workspace");
+        let workspace = workspace.to_str().unwrap();
+        let sha = "beef";
+        let path = lane_record_path(workspace, sha);
+        std::fs::create_dir_all(path.parent().unwrap()).expect("mkdir");
+        let record = Record { fingerprint: sha.to_string(), verdict: Verdict::Pass, sealed_at: 0, attested: false, principles: Vec::new() };
+        std::fs::write(&path, toml::to_string_pretty(&record).expect("toml")).expect("write");
+        assert_eq!(lane_gate(workspace, sha), Gate::Missing);
         let _ = std::fs::remove_dir_all(&root);
     }
 

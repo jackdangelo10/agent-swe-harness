@@ -172,7 +172,7 @@ fn stop(config: &HarnessConfig) -> Result<bool> {
         Gate::Fail => {
             block_stop(
                 "swe-harness: verification FAILED a principle for the current change. Fix the \
-                 cited violation(s), then run `swe-harness verify run` again to re-seal the gate \
+                 cited violation(s), then run the swe-verify skill again to re-seal the gate \
                  before finishing.",
             );
             Ok(true)
@@ -180,10 +180,11 @@ fn stop(config: &HarnessConfig) -> Result<bool> {
         // No record for this change set: force the verification swarm to run.
         Gate::Missing => {
             block_stop(
-                "swe-harness: this change set is unverified. Run `swe-harness verify run` now. It \
-                 spawns one verification agent per dimension, judges the change, and seals an \
-                 attested record (only an attested record satisfies the gate; a manual seal does \
-                 not). You may not finish until the gate passes.",
+                "swe-harness: this change set is unverified. Run the swe-verify skill now: it \
+                 judges the change across the engineering principles and seals the gate. \
+                 (`swe-harness verify run` is the attested option; a lane must pass \
+                 `swe-harness verify lane` before it merges.) You may not finish until the gate \
+                 passes.",
             );
             Ok(true)
         }
@@ -204,10 +205,10 @@ fn session_start(config: &HarnessConfig) -> Result<bool> {
          CLAUDE.md are enforced, not optional.\n",
     );
     context.push_str(
-        "Before finishing any task that changes code, run `swe-harness verify run`: the harness \
-         spawns one verification agent per dimension to judge your change and seals an attested \
-         record. The Stop gate blocks you from finishing until an attested record passes; a \
-         manually pasted `verify seal` no longer satisfies the strict gate.\n",
+        "Before finishing any task that changes code, run the swe-verify skill: it judges your \
+         change across the engineering principles and seals the gate, which the Stop hook blocks \
+         you from finishing until it passes. `swe-harness verify run` is the attested option, and \
+         a subagent lane must pass `swe-harness verify lane <branch>` before it merges into main.\n",
     );
     // Report the current gate so the session knows whether work is already pending.
     context.push_str(&format!("Current verification gate: {}.\n", verify::gate(&config.workspace.dir).label()));
