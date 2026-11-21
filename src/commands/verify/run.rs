@@ -150,20 +150,44 @@ fn report_non_passing(verdicts: &[PrincipleVerdict]) {
     }
 }
 
-/// The diff of the touched files against HEAD, for the agents to judge.
+/// The diff the agents judge: the touched files plus the durable workspace records, against HEAD.
 ///
-/// A short intent-to-add (reversed immediately) makes untracked new files appear in the diff as
-/// additions, so a brand-new file - like this very orchestrator - is judged rather than invisible.
+/// Tracked changes come from `git diff HEAD`; each untracked (not gitignored) new file is shown as
+/// an addition via `git diff --no-index /dev/null <file>`, so a brand-new file - like a new ADR or
+/// this very orchestrator - is judged rather than invisible. The index is never mutated.
 fn git_diff(touched: &[String]) -> Result<String> {
-    if touched.is_empty() {
-        return Ok(String::new());
+    // Diff the touched files plus the durable workspace records, so a new ADR, registry entry, or
+    // brief is visible to the extensibility/registry/plan dimensions even when it was not routed
+    // through the edit-tool ledger. Never mutates the index: tracked changes come from `git diff
+    // HEAD`, and each untracked file is diffed against /dev/null. A missing path simply matches
+    // nothing, so a repo without one of the record dirs is handled, not errored.
+    let paths = diff_paths(touched);
+    let mut out = String::new();
+    // Tracked modifications across the paths.
+    let tracked = Command::new("git").args(["diff", "HEAD", "--"]).args(&paths).output().context("running git diff")?;
+    if !tracked.status.success() {
+        bail!("git diff HEAD failed: {}", String::from_utf8_lossy(&tracked.stderr).trim());
     }
-    // Mark the files intent-to-add so new ones show up, diff, then undo the intent-to-add. For an
-    // already-tracked file both steps are no-ops, so the index is left exactly as it was.
-    let _ = Command::new("git").args(["add", "--intent-to-add", "--"]).args(touched).output();
-    let diff = Command::new("git").args(["diff", "HEAD", "--"]).args(touched).output().context("running git diff");
-    let _ = Command::new("git").args(["reset", "--quiet", "--"]).args(touched).output();
-    Ok(String::from_utf8_lossy(&diff?.stdout).to_string())
+    out.push_str(&String::from_utf8_lossy(&tracked.stdout));
+    // New (untracked, not gitignored) files under the paths, each shown as an addition.
+    let listed = Command::new("git").args(["ls-files", "--others", "--exclude-standard", "--"]).args(&paths).output().context("listing untracked files")?;
+    for file in String::from_utf8_lossy(&listed.stdout).lines() {
+        // --no-index exits non-zero when the files differ (always, vs /dev/null), so take stdout as-is.
+        if let Ok(added) = Command::new("git").args(["diff", "--no-index", "--", "/dev/null", file]).output() {
+            out.push_str(&String::from_utf8_lossy(&added.stdout));
+        }
+    }
+    Ok(out)
+}
+
+/// The durable `ai_workspace/` records (ADRs, registry, briefs) always shown to the agents.
+const WORKSPACE_RECORDS: &[&str] = &["ai_workspace/adr", "ai_workspace/registry", "ai_workspace/briefs"];
+
+/// The paths the agent diff covers: the touched files plus the durable workspace record dirs.
+fn diff_paths(touched: &[String]) -> Vec<String> {
+    let mut paths = touched.to_vec();
+    paths.extend(WORKSPACE_RECORDS.iter().map(|record| record.to_string()));
+    paths
 }
 
 /// Whether `swe-harness check --changed` passes clean, proving the mechanical rules.
@@ -300,6 +324,16 @@ mod tests {
         assert_eq!(cluster_dimensions(&dims, 1, 10, &config).len(), 1);
         // Large (20 files): one agent per dimension.
         assert_eq!(cluster_dimensions(&dims, 20, 9000, &config).len(), 3);
+    }
+
+    /// The agent diff always covers the durable workspace records alongside the touched files.
+    #[test]
+    fn diff_paths_includes_workspace_records() {
+        let paths = diff_paths(&["src/a.rs".to_string()]);
+        assert!(paths.contains(&"src/a.rs".to_string()));
+        assert!(paths.iter().any(|path| path == "ai_workspace/adr"));
+        assert!(paths.iter().any(|path| path == "ai_workspace/registry"));
+        assert!(paths.iter().any(|path| path == "ai_workspace/briefs"));
     }
 
     /// numstat output sums files and lines; a binary file counts one file and no lines.
