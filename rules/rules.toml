@@ -48,7 +48,7 @@ title = "Every function and class is documented"
 tier = "block"
 surface = "edit"
 languages = ["*"]
-statement = "Each function and class carries a concise doc in the language's convention (TSDoc, Python docstring, Rust ///, Go doc comment, GDScript ##) stating its parameters and return value."
+statement = "Each function and class carries a concise doc in the language's convention (TSDoc, Python docstring, Rust ///, Go doc comment, GDScript ## or #). A method overriding a base class's method inherits the base's doc; tests and GDScript `_`-prefixed callbacks are exempt. The check verifies a doc is present; its quality is reviewer-judged."
 rationale = "The contract of a symbol must be readable without reading its body."
 
 [[rule]]

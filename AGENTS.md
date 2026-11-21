@@ -33,7 +33,7 @@ under `ai_workspace/`, never in source, `docs/`, or the repo root.
 
 - **No emojis in code or comments** - *block* - Source files contain no emoji or decorative Unicode symbols, in code or in comments.
 - **Module blurb at the top of every file** - *block* - Every source file opens with a concise blurb stating what the module does.
-- **Every function and class is documented** - *block* - Each function and class carries a concise doc in the language's convention (TSDoc, Python docstring, Rust ///, Go doc comment, GDScript ##) stating its parameters and return value.
+- **Every function and class is documented** - *block* - Each function and class carries a concise doc in the language's convention (TSDoc, Python docstring, Rust ///, Go doc comment, GDScript ## or #). A method overriding a base class's method inherits the base's doc; tests and GDScript `_`-prefixed callbacks are exempt. The check verifies a doc is present; its quality is reviewer-judged.
 - **Procedural body comments** - *flag* - Inside function bodies, one-line or same-line comments give a step-by-step procedural walkthrough of what the code does. Concise and functional, never prose.
 - **Consider splitting long files** - *flag* - A file over the configured line limit (default 500) must be reconsidered for splitting into modules or subfolders by feature.
 - **Nest by feature before a folder sprawls** - *flag* - A directory that reaches the configured sibling limit (default 12) must be reconsidered for nesting into feature subfolders (items/ becomes items/weapons/, items/food/).

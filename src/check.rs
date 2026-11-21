@@ -179,6 +179,11 @@ pub fn evaluate_raw(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleS
         collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Flag, config, ruleset, &no_allows);
     }
 
+    // Cross-file check: undocumented functions/classes (resolves GDScript overrides across files).
+    for located in content::function_docs::check(&walk.files) {
+        collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Block, config, ruleset, &no_allows);
+    }
+
     // Plan-time gate: task briefs with unresolved ambiguities block clean implementation.
     // Skipped when the repo has disabled the briefs directory (it designs elsewhere).
     if let Some(briefs_dir) = config.workspace.briefs_dir() {
@@ -285,7 +290,6 @@ fn evaluate_file(
     collect(findings, allowed, path, content::emojis::check(&file.content), Tier::Block, config, ruleset, &allows);
     collect(findings, allowed, path, content::file_length::check(&file.content, config), Tier::Flag, config, ruleset, &allows);
     collect(findings, allowed, path, content::swallowed_errors::check(&file.content, file.language), Tier::Block, config, ruleset, &allows);
-    collect(findings, allowed, path, content::function_docs::check(&file.content, file.language, &file.path.to_string_lossy()), Tier::Block, config, ruleset, &allows);
     collect(findings, allowed, path, content::filename_symbol::check(&file.content, file.language, &file.path.to_string_lossy()), Tier::Block, config, ruleset, &allows);
     collect(findings, allowed, path, content::private_access::check(&file.content, file.language), Tier::Flag, config, ruleset, &allows);
     if let Some(language) = file.language {
