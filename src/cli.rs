@@ -56,6 +56,9 @@ pub struct GraphArgs {
     /// Path to the project config file.
     #[arg(long, default_value = "harness.config.toml")]
     pub config: PathBuf,
+    /// Emit the package-level view (directories rolled up) instead of per-file nodes.
+    #[arg(long)]
+    pub packages: bool,
 }
 
 /// Arguments for `swe-harness baseline`.

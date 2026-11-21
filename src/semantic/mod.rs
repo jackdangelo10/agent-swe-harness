@@ -32,11 +32,14 @@ pub fn build_graph(files: &[SourceFile]) -> SemanticGraph {
 }
 
 /// The `graph` command: parse the scanned source and print its semantic graph as JSON.
+///
+/// With `--packages`, the file-level graph is rolled up into a package (directory) view.
 pub fn run(args: &GraphArgs) -> Result<bool> {
     let config = HarnessConfig::load(&args.config)?;
     let walk = source::gather(&args.paths, &config);
     let graph = build_graph(&walk.files);
-    println!("{}", graph.to_json()?);
+    let json = if args.packages { graph::aggregate(&graph).to_json()? } else { graph.to_json()? };
+    println!("{json}");
     Ok(true)
 }
 

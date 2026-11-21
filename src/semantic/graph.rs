@@ -1,7 +1,7 @@
 //! The semantic graph data types and their JSON serialization: a node per supported source file,
 //! each carrying the constructs it declares. The stable, versioned export the spatial map consumes.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -100,6 +100,78 @@ fn normalize(path: &str) -> String {
     path.strip_prefix("./").unwrap_or(path).to_string()
 }
 
+/// A package node: a directory and the totals of the files it directly contains.
+#[derive(Debug, Serialize)]
+pub struct Package {
+    /// The directory path (the package id).
+    pub path: String,
+    /// How many scanned files the directory directly contains.
+    pub files: usize,
+    /// The total constructs declared across those files.
+    pub definitions: usize,
+}
+
+/// A weighted directed edge: the count of file edges crossing from one package to another.
+#[derive(Debug, Serialize)]
+pub struct PackageEdge {
+    /// The importing package.
+    pub from: String,
+    /// The imported package.
+    pub to: String,
+    /// How many file-level edges this package edge aggregates.
+    pub weight: usize,
+}
+
+/// The package-level view: directories as nodes, with aggregated cross-package edges.
+#[derive(Debug, Serialize)]
+pub struct PackageGraph {
+    /// The export schema version (shared with the file-level graph).
+    pub schema_version: u32,
+    /// One node per directory that directly contains a scanned file.
+    pub packages: Vec<Package>,
+    /// Weighted edges between packages (intra-package edges are dropped).
+    pub edges: Vec<PackageEdge>,
+}
+
+/// Aggregate a file-level graph into a package-level one by rolling files up to their directory.
+pub fn aggregate(graph: &SemanticGraph) -> PackageGraph {
+    // BTreeMap keeps the output deterministically ordered.
+    let mut totals: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for file in &graph.files {
+        let entry = totals.entry(package_of(&file.path)).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 += file.definitions.len();
+    }
+    let mut weights: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for edge in &graph.edges {
+        let (from, to) = (package_of(&edge.from), package_of(&edge.to));
+        // Only cross-package edges form the package dependency graph.
+        if from != to {
+            *weights.entry((from, to)).or_insert(0) += 1;
+        }
+    }
+    PackageGraph {
+        schema_version: SCHEMA_VERSION,
+        packages: totals.into_iter().map(|(path, (files, definitions))| Package { path, files, definitions }).collect(),
+        edges: weights.into_iter().map(|((from, to), weight)| PackageEdge { from, to, weight }).collect(),
+    }
+}
+
+impl PackageGraph {
+    /// Render the package graph as pretty-printed JSON.
+    pub fn to_json(&self) -> Result<String> {
+        serde_json::to_string_pretty(self).context("serializing the package graph")
+    }
+}
+
+/// The package (directory) a file path belongs to; the empty string for a root-level file.
+fn package_of(path: &str) -> String {
+    match path.rfind('/') {
+        Some(index) => path[..index].to_string(),
+        None => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +202,36 @@ mod tests {
         let graph = build(&[file("src/empty.py", "# just a comment\n")]);
         assert_eq!(graph.files.len(), 1);
         assert!(graph.files[0].definitions.is_empty());
+    }
+
+    /// Files roll up to package nodes, and a cross-package import becomes a weighted package edge.
+    #[test]
+    fn aggregates_files_into_package_graph() {
+        let files = vec![
+            file("src/a.py", "def f():\n    pass\n"),
+            file("src/sub/b.py", "import src.a\ndef g():\n    pass\n"),
+        ];
+        let packages = aggregate(&build(&files));
+        assert_eq!(packages.schema_version, 2);
+        assert!(packages.packages.iter().any(|package| package.path == "src" && package.files == 1));
+        assert!(packages.packages.iter().any(|package| package.path == "src/sub" && package.definitions == 1));
+        // The cross-package import (src/sub -> src) is one weighted edge; intra-package edges drop.
+        assert_eq!(packages.edges.len(), 1);
+        assert_eq!((packages.edges[0].from.as_str(), packages.edges[0].to.as_str(), packages.edges[0].weight), ("src/sub", "src", 1));
+    }
+
+    /// An intra-package import yields no package edge, and parallel cross-package edges sum.
+    #[test]
+    fn package_edges_drop_intra_and_sum_weight() {
+        let files = vec![
+            file("src/a.py", "import src.b\ndef fa():\n    pass\n"), // intra: src -> src, dropped
+            file("src/b.py", "def fb():\n    pass\n"),
+            file("pkg/x.py", "import src.a\nimport src.b\ndef fx():\n    pass\n"), // pkg -> src twice
+        ];
+        let packages = aggregate(&build(&files));
+        // The only package edge is pkg -> src, weighted 2 (two file imports), no self-edge.
+        assert_eq!(packages.edges.len(), 1);
+        let edge = &packages.edges[0];
+        assert_eq!((edge.from.as_str(), edge.to.as_str(), edge.weight), ("pkg", "src", 2));
     }
 }
