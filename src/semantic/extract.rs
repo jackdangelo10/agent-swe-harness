@@ -13,7 +13,12 @@ pub fn definitions_in(file: &SourceFile) -> Option<Vec<Definition>> {
     let language = file.language?;
     let ts = tree_sitter_language(language)?;
     let mut parser = Parser::new();
-    parser.set_language(&ts).ok()?;
+    // A set_language failure is a grammar/ABI mismatch (a systemic bug), not malformed input;
+    // surface it rather than silently extracting nothing.
+    if let Err(error) = parser.set_language(&ts) {
+        eprintln!("swe-harness: could not load the {language:?} grammar: {error}");
+        return None;
+    }
     let tree = parser.parse(&file.content, None)?;
     let mut definitions = Vec::new();
     collect(tree.root_node(), &file.content, &mut definitions);

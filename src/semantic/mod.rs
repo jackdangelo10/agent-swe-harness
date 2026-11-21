@@ -1,6 +1,6 @@
-//! The semantic index: parse the active languages with tree-sitter and extract their constructs.
-//! The deterministic, generated-from-source layer that the spatial map and queries consume. This
-//! first slice emits the node layer (definitions per file); import edges come in a later increment.
+//! The semantic index: parse the active languages with tree-sitter and extract their constructs
+//! and import edges. The deterministic, generated-from-source layer that the spatial map and
+//! queries consume. Precise cross-file reference resolution is a later increment (see ADR 0007).
 
 use anyhow::Result;
 use tree_sitter::Language as TsLanguage;
@@ -12,6 +12,7 @@ use crate::source::{self, SourceFile};
 
 mod extract;
 mod graph;
+mod imports;
 
 pub use graph::SemanticGraph;
 

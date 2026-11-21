@@ -1,0 +1,385 @@
+//! Import-edge extraction: resolve each file's imports to the repo files they reference, giving
+//! the semantic graph its edges. Handles Rust `mod`, Python `import`/`from`, and GDScript
+//! `preload`/`load`/`extends`. An edge is emitted only when its target is a file present in the
+//! scan, so the graph never invents a dependency.
+
+use std::collections::HashSet;
+
+use tree_sitter::{Node, Parser};
+
+use crate::lang::Language;
+use crate::source::SourceFile;
+
+use super::graph::Edge;
+use super::tree_sitter_language;
+
+/// The set of normalized repo file paths an import may resolve to.
+pub type FileIndex = HashSet<String>;
+
+/// Resolve `file`'s imports to edges toward the repo files they reference.
+pub fn import_edges(file: &SourceFile, from: &str, index: &FileIndex) -> Vec<Edge> {
+    let language = match file.language {
+        Some(language) => language,
+        None => return Vec::new(),
+    };
+    let ts = match tree_sitter_language(language) {
+        Some(ts) => ts,
+        None => return Vec::new(),
+    };
+    let mut parser = Parser::new();
+    // A set_language failure is a grammar/ABI mismatch (a systemic bug), not malformed input, so
+    // surface it rather than silently dropping every edge for the language.
+    if let Err(error) = parser.set_language(&ts) {
+        eprintln!("swe-harness: could not load the {language:?} grammar: {error}");
+        return Vec::new();
+    }
+    let tree = match parser.parse(&file.content, None) {
+        Some(tree) => tree,
+        None => return Vec::new(),
+    };
+    let source = file.content.as_bytes();
+    let mut out = Vec::new();
+    match language {
+        Language::Rust => rust_edges(tree.root_node(), source, from, index, &mut out),
+        Language::Python => python_edges(tree.root_node(), source, from, index, &mut out),
+        Language::GdScript => gdscript_edges(tree.root_node(), source, from, index, &mut out),
+        _ => {}
+    }
+    out
+}
+
+/// Rust: a bodiless `mod foo;` references the file that holds that module.
+fn rust_edges(node: Node, source: &[u8], from: &str, index: &FileIndex, out: &mut Vec<Edge>) {
+    for_each(node, &mut |current| {
+        // Only a declaration (no inline body) points at a separate file.
+        if current.kind() == "mod_item" && current.child_by_field_name("body").is_none() {
+            if let Some(name) = field_text(current, "name", source) {
+                if let Some(target) = resolve_rust_mod(from, name, index) {
+                    push(out, from, &target, "mod");
+                }
+            }
+        }
+    });
+}
+
+/// Python: `import a.b` and `from a.b import x`, absolute or relative to the importer's package.
+fn python_edges(node: Node, source: &[u8], from: &str, index: &FileIndex, out: &mut Vec<Edge>) {
+    match node.kind() {
+        // Process import nodes whole; do not recurse into their dotted names.
+        "import_statement" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                let dotted = if child.kind() == "aliased_import" { child.child_by_field_name("name") } else { Some(child) };
+                if let Some(dotted) = dotted.filter(|node| node.kind() == "dotted_name") {
+                    if let Some(target) = resolve_py_abs(index, &dotted_to_path(dotted, source)) {
+                        push(out, from, &target, "import");
+                    }
+                }
+            }
+        }
+        "import_from_statement" => python_from_edge(node, source, from, index, out),
+        _ => {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                python_edges(child, source, from, index, out);
+            }
+        }
+    }
+}
+
+/// Resolve a single `from ... import ...` statement, absolute or relative.
+fn python_from_edge(node: Node, source: &[u8], from: &str, index: &FileIndex, out: &mut Vec<Edge>) {
+    let module = match node.child_by_field_name("module_name") {
+        Some(module) => module,
+        None => return,
+    };
+    if module.kind() == "dotted_name" {
+        // from a.b import x -> resolve the module a.b anywhere in the tree.
+        if let Some(target) = resolve_py_abs(index, &dotted_to_path(module, source)) {
+            push(out, from, &target, "import");
+        }
+        return;
+    }
+    if module.kind() != "relative_import" {
+        return;
+    }
+    // Relative: the dot count sets how far up from the importer's package to start.
+    let level = relative_level(module, source);
+    let base = go_up(parent_dir(from), level);
+    if let Some(dotted) = named_child_of_kind(module, "dotted_name") {
+        // from .pkg import x -> the module is base/pkg.
+        if let Some(target) = resolve_py_exact(index, &join(&base, &dotted_to_path(dotted, source))) {
+            push(out, from, &target, "import");
+        }
+        return;
+    }
+    // Bare `from . import name` -> each imported name is a sibling module.
+    let mut cursor = node.walk();
+    for name in node.children_by_field_name("name", &mut cursor) {
+        if let Some(first) = first_of_kind(name, "identifier", source) {
+            if let Some(target) = resolve_py_exact(index, &join(&base, first)) {
+                push(out, from, &target, "import");
+            }
+        }
+    }
+}
+
+/// GDScript: `preload`/`load` calls and `extends "res://..."` reference a script file.
+fn gdscript_edges(node: Node, source: &[u8], from: &str, index: &FileIndex, out: &mut Vec<Edge>) {
+    for_each(node, &mut |current| match current.kind() {
+        "call" => {
+            let callee = current.named_child(0);
+            let is_loader = callee.is_some_and(|node| node.kind() == "identifier" && matches!(text(node, source), "preload" | "load"));
+            if is_loader {
+                if let Some(args) = current.child_by_field_name("arguments") {
+                    if let Some(string) = named_child_of_kind(args, "string") {
+                        if let Some(target) = resolve_res(text(string, source), index) {
+                            push(out, from, &target, "preload");
+                        }
+                    }
+                }
+            }
+        }
+        "extends_statement" => {
+            if let Some(string) = named_child_of_kind(current, "string") {
+                if let Some(target) = resolve_res(text(string, source), index) {
+                    push(out, from, &target, "extends");
+                }
+            }
+        }
+        _ => {}
+    });
+}
+
+/// Resolve a Rust `mod name;` in the importer to the module file that holds it, if present.
+///
+/// A module owner (`lib.rs`/`main.rs`/`mod.rs`) holds its submodules as siblings; any other file
+/// holds them in a directory named after it. Rust allows only one of these, so the base directory
+/// is chosen by ownership, not merged - a sibling `name.rs` is not a submodule of a non-owner file.
+fn resolve_rust_mod(from: &str, name: &str, index: &FileIndex) -> Option<String> {
+    let dir = parent_dir(from);
+    let stem = file_stem(from);
+    let base = if matches!(stem, "lib" | "main" | "mod") { dir.to_string() } else { join(dir, stem) };
+    [join(&base, &format!("{name}.rs")), join(&base, &format!("{name}/mod.rs"))]
+        .into_iter()
+        .find(|candidate| index.contains(candidate))
+}
+
+/// Resolve an absolute Python module path ("a/b") to a file anywhere in the scan, if present.
+fn resolve_py_abs(index: &FileIndex, module_path: &str) -> Option<String> {
+    for suffix in [format!("{module_path}.py"), format!("{module_path}/__init__.py")] {
+        // Several files may match the suffix; pick the lexicographically smallest for a
+        // deterministic result, since HashSet iteration order is not stable.
+        if let Some(hit) = index.iter().filter(|path| **path == suffix || path.ends_with(&format!("/{suffix}"))).min() {
+            return Some(hit.clone());
+        }
+    }
+    None
+}
+
+/// Resolve a Python module base ("pkg/sub") to an exact file, for relative imports.
+fn resolve_py_exact(index: &FileIndex, base: &str) -> Option<String> {
+    [format!("{base}.py"), format!("{base}/__init__.py")].into_iter().find(|candidate| index.contains(candidate))
+}
+
+/// Resolve a GDScript `res://` path (or a bare path) to a file in the scan, if present.
+fn resolve_res(raw: &str, index: &FileIndex) -> Option<String> {
+    let stripped = raw.trim_matches(|character| character == '"' || character == '\'');
+    let rel = stripped.strip_prefix("res://").unwrap_or(stripped);
+    if index.contains(rel) {
+        return Some(rel.to_string());
+    }
+    // Deterministic tie-break over the unordered index.
+    index.iter().filter(|path| path.ends_with(&format!("/{rel}"))).min().cloned()
+}
+
+/// Push a resolved edge.
+fn push(out: &mut Vec<Edge>, from: &str, to: &str, kind: &str) {
+    out.push(Edge { from: from.to_string(), to: to.to_string(), kind: kind.to_string() });
+}
+
+/// Visit `node` and every descendant.
+fn for_each(node: Node, visit: &mut impl FnMut(Node)) {
+    visit(node);
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        for_each(child, visit);
+    }
+}
+
+/// The number of leading dots in a Python `relative_import` (1 for `.`, 2 for `..`).
+fn relative_level(relative_import: Node, source: &[u8]) -> usize {
+    named_child_of_kind(relative_import, "import_prefix")
+        .map(|prefix| text(prefix, source).chars().filter(|character| *character == '.').count())
+        .unwrap_or(1)
+}
+
+/// Join a dotted name's identifier parts into a slash path ("a.b.c" -> "a/b/c").
+fn dotted_to_path(dotted: Node, source: &[u8]) -> String {
+    let mut cursor = dotted.walk();
+    dotted
+        .children(&mut cursor)
+        .filter(|child| child.kind() == "identifier")
+        .map(|child| text(child, source))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The first named child of `node` with the given kind.
+///
+/// Uses indexed access rather than the cursor iterator, whose yielded nodes borrow the cursor and
+/// so cannot be returned.
+fn named_child_of_kind<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    (0..node.named_child_count() as u32).filter_map(|position| node.named_child(position)).find(|child| child.kind() == kind)
+}
+
+/// The text of the first descendant of `node` with the given kind.
+fn first_of_kind<'a>(node: Node, kind: &str, source: &'a [u8]) -> Option<&'a str> {
+    let mut found = None;
+    for_each(node, &mut |current| {
+        if found.is_none() && current.kind() == kind {
+            found = current.utf8_text(source).ok();
+        }
+    });
+    found
+}
+
+/// The text of a node, or an empty string when it is not valid UTF-8.
+fn text<'a>(node: Node, source: &'a [u8]) -> &'a str {
+    node.utf8_text(source).unwrap_or("")
+}
+
+/// The text of a node's named field, if present and valid UTF-8.
+fn field_text<'a>(node: Node, field: &str, source: &'a [u8]) -> Option<&'a str> {
+    node.child_by_field_name(field).and_then(|child| child.utf8_text(source).ok())
+}
+
+/// The parent directory of a normalized path ("" when there is none).
+fn parent_dir(path: &str) -> &str {
+    match path.rfind('/') {
+        Some(index) => &path[..index],
+        None => "",
+    }
+}
+
+/// The file stem of a normalized path (basename without its extension).
+fn file_stem(path: &str) -> &str {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    match base.rfind('.') {
+        Some(index) => &base[..index],
+        None => base,
+    }
+}
+
+/// Join a directory and a relative path, handling an empty directory.
+fn join(dir: &str, rest: &str) -> String {
+    if dir.is_empty() {
+        rest.to_string()
+    } else {
+        format!("{dir}/{rest}")
+    }
+}
+
+/// Go up from `dir` so that level 1 is `dir` itself, level 2 its parent, and so on.
+fn go_up(dir: &str, level: usize) -> String {
+    let mut current = dir;
+    for _ in 1..level {
+        current = parent_dir(current);
+    }
+    current.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::Language;
+    use std::path::PathBuf;
+
+    /// Build a source file fixture.
+    fn file(path: &str, content: &str) -> SourceFile {
+        SourceFile { path: PathBuf::from(path), content: content.to_string(), language: Language::from_path(std::path::Path::new(path)) }
+    }
+
+    /// An index over a set of paths.
+    fn index(paths: &[&str]) -> FileIndex {
+        paths.iter().map(|path| path.to_string()).collect()
+    }
+
+    /// A non-owner file holds its submodules under a directory named after it, not as siblings.
+    #[test]
+    fn rust_mod_edges_resolve_by_ownership() {
+        let importer = file("src/check.rs", "mod baseline;\nmod project;\nmod absent;\n");
+        // A decoy sibling src/baseline.rs must NOT be chosen for `mod baseline;` in check.rs.
+        let idx = index(&["src/check.rs", "src/check/baseline.rs", "src/check/project/mod.rs", "src/baseline.rs"]);
+        let edges = import_edges(&importer, "src/check.rs", &idx);
+        let targets: Vec<_> = edges.iter().map(|edge| (edge.to.as_str(), edge.kind.as_str())).collect();
+        assert!(targets.contains(&("src/check/baseline.rs", "mod")));
+        assert!(targets.contains(&("src/check/project/mod.rs", "mod")));
+        assert!(!targets.contains(&("src/baseline.rs", "mod")));
+        // `mod absent;` has no file, so no edge is invented.
+        assert_eq!(edges.len(), 2);
+    }
+
+    /// A module owner (lib.rs/main.rs/mod.rs) holds its submodules as siblings.
+    #[test]
+    fn rust_owner_mod_resolves_to_siblings() {
+        let importer = file("src/lib.rs", "mod util;\n");
+        let edges = import_edges(&importer, "src/lib.rs", &index(&["src/lib.rs", "src/util.rs"]));
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].to, "src/util.rs");
+    }
+
+    /// An inline `mod foo { .. }` references no file.
+    #[test]
+    fn rust_inline_mod_has_no_edge() {
+        let importer = file("src/a.rs", "mod inner { fn f() {} }\n");
+        let idx = index(&["src/a.rs", "src/inner.rs"]);
+        assert!(import_edges(&importer, "src/a.rs", &idx).is_empty());
+    }
+
+    /// Python absolute and relative imports resolve to module files.
+    #[test]
+    fn python_import_edges_resolve() {
+        let importer = file("pkg/app.py", "import pkg.util\nfrom pkg.models import User\nfrom . import helper\n");
+        let idx = index(&["pkg/app.py", "pkg/util.py", "pkg/models.py", "pkg/helper.py"]);
+        let edges = import_edges(&importer, "pkg/app.py", &idx);
+        let targets: Vec<_> = edges.iter().map(|edge| edge.to.as_str()).collect();
+        assert!(targets.contains(&"pkg/util.py"));
+        assert!(targets.contains(&"pkg/models.py"));
+        assert!(targets.contains(&"pkg/helper.py"));
+    }
+
+    /// Python relative imports with a module (`from .pkg import x`) and level-2 (`..`) resolve.
+    #[test]
+    fn python_relative_with_module_and_level_two() {
+        let importer = file("pkg/sub/app.py", "from .widgets import W\nfrom ..util import helper\n");
+        let idx = index(&["pkg/sub/app.py", "pkg/sub/widgets.py", "pkg/util.py"]);
+        let edges = import_edges(&importer, "pkg/sub/app.py", &idx);
+        let targets: Vec<_> = edges.iter().map(|edge| edge.to.as_str()).collect();
+        // `.widgets` stays in the current package; `..util` goes one package up.
+        assert!(targets.contains(&"pkg/sub/widgets.py"));
+        assert!(targets.contains(&"pkg/util.py"));
+    }
+
+    /// GDScript preload, load, and extends-by-path resolve to script files.
+    #[test]
+    fn gdscript_preload_and_extends_edges() {
+        let importer = file(
+            "actors/player.gd",
+            "extends \"res://actors/base.gd\"\nconst Bullet = preload(\"res://weapons/bullet.gd\")\nvar fx = load(\"res://fx/spark.gd\")\n",
+        );
+        let idx = index(&["actors/player.gd", "actors/base.gd", "weapons/bullet.gd", "fx/spark.gd"]);
+        let edges = import_edges(&importer, "actors/player.gd", &idx);
+        let kinds: Vec<_> = edges.iter().map(|edge| (edge.to.as_str(), edge.kind.as_str())).collect();
+        assert!(kinds.contains(&("actors/base.gd", "extends")));
+        assert!(kinds.contains(&("weapons/bullet.gd", "preload")));
+        assert!(kinds.contains(&("fx/spark.gd", "preload")));
+    }
+
+    /// `extends Node` (a class name, not a path) produces no edge.
+    #[test]
+    fn gdscript_extends_class_has_no_edge() {
+        let importer = file("a.gd", "extends Node\nfunc f():\n    pass\n");
+        assert!(import_edges(&importer, "a.gd", &index(&["a.gd"])).is_empty());
+    }
+}
