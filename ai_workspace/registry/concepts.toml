@@ -137,3 +137,10 @@ kind = "config"
 location = "src/check/secrets.rs"
 purpose = "A whole-repo hygiene check: sensitive filename patterns must be covered by .gitignore and never git-tracked, at a configurable tier."
 invariants = ["coverage is a .gitignore glob heuristic, not git's full ignore engine", "the tracked-file check skips (does not fail) when git is unavailable"]
+
+[[concept]]
+name = "TestLayoutPolicy"
+kind = "config"
+location = "src/check/project/layout.rs"
+purpose = "A per-file check: a file whose name matches a test marker must live in a configured test location (unit/integration/e2e), at a configurable tier."
+invariants = ["only marker-matched files are subject to the policy", "a repo that colocates tests relaxes the markers"]

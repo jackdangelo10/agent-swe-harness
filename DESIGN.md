@@ -324,7 +324,7 @@ is the PreToolUse command guard (§3.4); and the **`[[check.*]]`** project check
 express its own checker in config, each with its own tier: `ban` (a banned regex, scoped by
 globs, exemptions, and line part: comment/code/string), `path_rule` (allowed only in folders),
 `structure` (required files and headings per folder), and `script` (an escape-hatch whose
-`path:line` output becomes findings). `[secrets]` requires sensitive patterns be gitignored and never tracked. `check --parity <cmd>` confirms the harness matches the
+`path:line` output becomes findings). `[secrets]` requires sensitive patterns be gitignored and never tracked; `[tests]` keeps test files in their configured locations. `check --parity <cmd>` confirms the harness matches the
 script it replaces before you retire it.
 
 ---

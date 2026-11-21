@@ -14,6 +14,7 @@ use crate::config::{BanRule, HarnessConfig, PathRule};
 use crate::rules::Tier;
 use crate::source::SourceFile;
 
+mod layout;
 mod repo;
 mod scope;
 
@@ -37,6 +38,8 @@ pub fn check_file(file: &SourceFile, config: &HarnessConfig) -> Vec<Finding> {
     for rule in &config.check.path_rule {
         path_rule_findings(&mut findings, file, &path, rule, &allows);
     }
+    // Test-layout policy: a marked test file must live in a configured test location.
+    layout::test_layout_findings(&mut findings, &path, &config.tests, &allows);
     findings
 }
 
@@ -85,7 +88,7 @@ fn path_rule_findings(out: &mut Vec<Finding>, file: &SourceFile, path: &str, rul
 }
 
 /// Whether a flag-tier finding is justified away by a matching `harness:allow` pragma.
-fn suppressed(tier: Tier, rule_id: &str, allows: &HashSet<&str>) -> bool {
+pub(super) fn suppressed(tier: Tier, rule_id: &str, allows: &HashSet<&str>) -> bool {
     tier == Tier::Flag && allows.contains(rule_id)
 }
 

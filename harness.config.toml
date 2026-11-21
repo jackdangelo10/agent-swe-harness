@@ -114,6 +114,15 @@ allow_transient_outside = false
 # patterns = [".env", ".env.*", "*.pem", "*.key", "id_rsa", "credentials.json"]
 # allow    = [".env.example", ".env.sample"]
 
+[tests]
+# Test-layout policy (per file): a file whose name matches a `markers` glob must live under one
+# of the `locations` globs (the unit/integration/e2e directories), or it is flagged. `tier` is
+# flag (default), block, or off. Defaults mark the common Python/TS separate-file conventions
+# and allow the conventional test dirs; a repo that colocates tests should relax `markers`.
+# tier      = "flag"
+# markers   = ["test_*.py", "*_test.py", "*.test.ts", "*.spec.ts"]
+# locations = ["tests/**", "test/**", "**/tests/**", "**/__tests__/**", "e2e/**", "spec/**", "**/spec/**"]
+
 [baseline]
 # The ratchet: per-rule, per-file counts of grandfathered hits that may only shrink.
 # Committed. Run 'swe-harness baseline update' to freeze today's hits on adoption, and

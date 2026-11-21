@@ -12,6 +12,10 @@ use serde::Deserialize;
 
 use crate::rules::Tier;
 
+mod policy;
+
+pub use policy::{SecretsConfig, TestsConfig};
+
 /// Per-project configuration: active languages, workspace settings, and rule overrides.
 #[derive(Debug, Default, Deserialize)]
 pub struct HarnessConfig {
@@ -47,6 +51,9 @@ pub struct HarnessConfig {
     /// Secret-hygiene policy: patterns that must be gitignored and never tracked.
     #[serde(default)]
     pub secrets: SecretsConfig,
+    /// Test-layout policy: where test files of each kind must live.
+    #[serde(default)]
+    pub tests: TestsConfig,
     /// The directory the config was found in; relative paths (like the baseline) resolve here.
     /// Set during `load` to the git worktree root when the config is anchored there; empty = cwd.
     #[serde(skip)]
@@ -68,48 +75,6 @@ pub struct ProjectChecks {
     /// Escape-hatch project check scripts, from `[[check.script]]`.
     #[serde(default)]
     pub script: Vec<ScriptRule>,
-}
-
-/// Secret-hygiene policy: patterns that must be covered by .gitignore and never git-tracked.
-#[derive(Debug, Deserialize)]
-pub struct SecretsConfig {
-    /// The tier of a hygiene violation: block (default), flag, or off.
-    #[serde(default = "default_secrets_tier")]
-    pub tier: Tier,
-    /// Sensitive filename patterns (globs) that must be gitignored and must not be tracked.
-    #[serde(default = "default_secret_patterns")]
-    pub patterns: Vec<String>,
-    /// Patterns exempt from the tracked-file check (for example committed .env.example files).
-    #[serde(default = "default_secret_allow")]
-    pub allow: Vec<String>,
-}
-
-impl Default for SecretsConfig {
-    /// The default policy: block, with the common secret patterns and example-file exemptions.
-    fn default() -> Self {
-        Self { tier: default_secrets_tier(), patterns: default_secret_patterns(), allow: default_secret_allow() }
-    }
-}
-
-/// The default tier for secret-hygiene violations: block.
-fn default_secrets_tier() -> Tier {
-    Tier::Block
-}
-
-/// The default sensitive patterns: the .env family, common private keys, and credential files.
-fn default_secret_patterns() -> Vec<String> {
-    [
-        ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.p8", "*.keystore", "*.jks",
-        "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials.json", "*.pkcs12",
-    ]
-    .iter()
-    .map(|pattern| pattern.to_string())
-    .collect()
-}
-
-/// The default tracked-check exemptions: example and template env files.
-fn default_secret_allow() -> Vec<String> {
-    [".env.example", ".env.sample", ".env.template", ".env.dist"].iter().map(|pattern| pattern.to_string()).collect()
 }
 
 /// A folder-structure rule: directories matching a glob must contain certain files.
