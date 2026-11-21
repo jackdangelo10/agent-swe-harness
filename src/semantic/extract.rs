@@ -4,6 +4,7 @@
 
 use tree_sitter::{Node, Parser};
 
+use crate::lang::Language;
 use crate::source::SourceFile;
 
 use super::graph::Definition;
@@ -26,7 +27,7 @@ pub fn definitions_in(file: &SourceFile) -> Option<Vec<Definition>> {
     // Attach each definition's doc comment, read from the lines just above its declaration.
     let lines: Vec<&str> = file.content.lines().collect();
     for definition in &mut definitions {
-        definition.doc = doc_above(&lines, definition.line);
+        definition.doc = doc_above(&lines, definition.line, language);
     }
     Some(definitions)
 }
@@ -94,20 +95,62 @@ fn collect_uses(node: Node, source: &str, out: &mut Vec<(String, usize)>) {
     }
 }
 
-/// The contiguous doc-comment block (`///` or `##`) immediately above a 1-based line, or `None`.
-/// Attribute lines (`#[...]`, `#!...`) between the doc and the item are skipped, not collected.
-fn doc_above(lines: &[&str], line: usize) -> Option<String> {
+/// The doc comment attached above a 1-based line, in the language's convention, or `None`.
+///
+/// Rust `///` (stepping over `#[...]` attributes between the doc and the item), GDScript `##`, Go
+/// and TypeScript/JavaScript a leading `//` run, and TypeScript additionally a `/** ... */` JSDoc
+/// block. Python docstrings live inside the body and are not read here.
+fn doc_above(lines: &[&str], line: usize, language: Language) -> Option<String> {
+    match language {
+        Language::Rust => line_docs(lines, line, &["///"], true),
+        Language::GdScript => line_docs(lines, line, &["##"], false),
+        Language::Go => line_docs(lines, line, &["//"], false),
+        Language::TypeScript => ts_docs(lines, line),
+        Language::Python => None,
+    }
+}
+
+/// A contiguous run of line comments (each starting with one of `prefixes`) immediately above a
+/// 1-based line, joined. With `skip_attr`, Rust `#[...]`/`#!...` attribute lines between the doc and
+/// the item are stepped over rather than ending the run.
+fn line_docs(lines: &[&str], line: usize, prefixes: &[&str], skip_attr: bool) -> Option<String> {
     let mut acc: Vec<&str> = Vec::new();
     let mut index = line.checked_sub(2);
     while let Some(i) = index {
         let trimmed = lines.get(i)?.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("///") {
+        if let Some(rest) = prefixes.iter().find_map(|prefix| trimmed.strip_prefix(prefix)) {
             acc.push(rest.trim());
-        } else if let Some(rest) = trimmed.strip_prefix("##") {
-            acc.push(rest.trim());
-        } else if trimmed.starts_with("#[") || trimmed.starts_with("#!") {
+        } else if skip_attr && (trimmed.starts_with("#[") || trimmed.starts_with("#!")) {
             // An attribute between the doc comment and the item; keep scanning past it.
         } else {
+            break;
+        }
+        index = i.checked_sub(1);
+    }
+    acc.reverse();
+    join_doc(acc)
+}
+
+/// The TypeScript/JavaScript doc above a 1-based line: a `/** ... */` block when the line above ends
+/// one (markers and leading `*` stripped), otherwise a leading `//` run.
+fn ts_docs(lines: &[&str], line: usize) -> Option<String> {
+    let above = lines.get(line.checked_sub(2)?)?.trim();
+    // A JSDoc block ends in `*/` on a line that is the block itself (`/** ... */`) or a comment
+    // continuation (`*/` or `* ... */`); a code line that merely ends with an inline `*/` is not.
+    let is_block_close = above.ends_with("*/") && (above == "*/" || above.starts_with('*') || above.starts_with("/*"));
+    if !is_block_close {
+        return line_docs(lines, line, &["//"], false);
+    }
+    let mut acc: Vec<&str> = Vec::new();
+    let mut index = line.checked_sub(2);
+    while let Some(i) = index {
+        let trimmed = lines.get(i)?.trim();
+        let is_start = trimmed.starts_with("/**") || trimmed.starts_with("/*");
+        let cleaned = trimmed.trim_start_matches("/**").trim_start_matches("/*").trim_end_matches("*/").trim().trim_start_matches('*').trim();
+        if !cleaned.is_empty() {
+            acc.push(cleaned);
+        }
+        if is_start {
             break;
         }
         index = i.checked_sub(1);
@@ -276,6 +319,21 @@ mod tests {
         assert!(names.contains(&("I", "trait")));
         assert!(names.contains(&("Celsius", "type")));
         assert!(names.contains(&("Method", "function")));
+    }
+
+    /// Doc comments are read per language: a TypeScript JSDoc block or `//` run, and a Go `//` run.
+    #[test]
+    fn extracts_docs_for_ts_and_go() {
+        let ts = definitions_in(&file("a.ts", "/** Builds a widget. */\nfunction build() {}\n// a line doc\nfunction two() {}\n")).expect("ts");
+        assert_eq!(ts.iter().find(|d| d.name == "build").unwrap().doc.as_deref(), Some("Builds a widget."));
+        assert_eq!(ts.iter().find(|d| d.name == "two").unwrap().doc.as_deref(), Some("a line doc"));
+        let multi = definitions_in(&file("b.ts", "/**\n * Does X.\n * and more.\n */\nclass C {}\n")).expect("ts2");
+        assert_eq!(multi.iter().find(|d| d.name == "C").unwrap().doc.as_deref(), Some("Does X. and more."));
+        let go = definitions_in(&file("a.go", "package main\n// Area returns the area.\nfunc Area() int { return 0 }\n")).expect("go");
+        assert_eq!(go.iter().find(|d| d.name == "Area").unwrap().doc.as_deref(), Some("Area returns the area."));
+        // A code line that merely ends with an inline block comment is not a doc.
+        let edge = definitions_in(&file("c.ts", "const y = compute(); /* inline */\nfunction g() {}\n")).expect("ts3");
+        assert_eq!(edge.iter().find(|d| d.name == "g").unwrap().doc, None);
     }
 
     /// The module blurb is the Rust `//!` inner doc; a `///` or GDScript `##` member doc on the
