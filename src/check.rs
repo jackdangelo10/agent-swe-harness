@@ -11,6 +11,7 @@ pub mod dir_file_count;
 pub mod duplication;
 pub mod emojis;
 pub mod file_length;
+pub mod filename_symbol;
 pub mod function_docs;
 pub mod imports;
 pub mod module_blurb;
@@ -291,6 +292,7 @@ fn evaluate_file(
     collect(findings, allowed, path, file_length::check(&file.content, config), Tier::Flag, config, ruleset, &allows);
     collect(findings, allowed, path, swallowed_errors::check(&file.content, file.language), Tier::Block, config, ruleset, &allows);
     collect(findings, allowed, path, function_docs::check(&file.content, file.language, &file.path.to_string_lossy()), Tier::Block, config, ruleset, &allows);
+    collect(findings, allowed, path, filename_symbol::check(&file.content, file.language, &file.path.to_string_lossy()), Tier::Block, config, ruleset, &allows);
     if let Some(language) = file.language {
         collect(findings, allowed, path, module_blurb::check(&file.content, language), Tier::Block, config, ruleset, &allows);
     }
