@@ -1,6 +1,7 @@
-//! The semantic index: parse the active languages with tree-sitter and extract their constructs
-//! and import edges. The deterministic, generated-from-source layer that the spatial map and
-//! queries consume. Precise cross-file reference resolution is a later increment (see ADR 0007).
+//! The semantic index: parse the active languages with tree-sitter and extract their constructs,
+//! doc comments, import edges, and symbol-to-symbol reference edges. The deterministic,
+//! generated-from-source layer that the spatial map and queries consume. Reference resolution is
+//! name- and import-scoped, not scope-aware (see ADR 0008).
 
 use anyhow::Result;
 use tree_sitter::Language as TsLanguage;
@@ -14,6 +15,7 @@ pub mod explain;
 mod extract;
 mod graph;
 mod imports;
+mod references;
 
 pub use graph::SemanticGraph;
 

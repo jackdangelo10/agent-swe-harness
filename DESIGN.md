@@ -351,7 +351,7 @@ Agent-agnostic, language-aware, one binary. Commands:
 - `swe-harness verify <fingerprint|changed|status|seal>` — the verification gate (§3.4):
   fingerprint the change set, list changed files, read the gate status, or seal the swarm's
   per-principle verdicts (JSON on stdin) into a record.
-- `swe-harness graph [paths…]` — emit the semantic graph (constructs per file plus import edges — Rust `mod`, Python `import`, GDScript `preload`/`extends` — parsed with tree-sitter) as versioned JSON; `--packages` rolls up to directories, `--symbols` keys every definition by name: the deterministic core of the visibility index (ADR-0006/0007/0008).
+- `swe-harness graph [paths…]` — emit the semantic graph (constructs per file with their doc comments, import edges — Rust `mod`, Python `import`, GDScript `preload`/`extends` — and symbol-to-symbol reference edges, all parsed with tree-sitter) as versioned JSON; `--packages` rolls up to directories, `--symbols` keys every definition by name: the deterministic core of the visibility index (ADR-0006/0007/0008).
 - `swe-harness explain <walkthrough.json>` — validate an AI-authored walkthrough against the graph: every citation must resolve to a real construct, in place; a moved or missing one fails. The harness keeps the AI overlay honest (ground truth vs inference, ADR-0006) without writing the prose.
 
 Internally, `check` implements every deterministic rule in Rust (duplication via normalized

@@ -1,8 +1,8 @@
 # ADR 0008: Cross-file resolution - a custom resolver over our own data, not stack-graphs (yet)
 
 Date: 2026-11-20
-Status: Accepted. First increment (a symbol index) lands with this ADR; usage/reference resolution
-is scoped as a follow-up.
+Status: Accepted. Symbol index and import-scoped usage edges landed with this ADR; symbol-to-symbol
+reference edges (the next increment of Option 2) landed 2026-11-20 - see Sequencing.
 
 ## Context
 
@@ -47,6 +47,14 @@ Sequencing:
   importing file references, gated by the real import edge and excluding the importer's own
   definitions (so a local name does not masquerade as a use of the imported one). Heuristic
   (import-scoped, not scope-aware), and labeled as such on the Edge field.
+- Done: symbol-to-symbol reference edges (`SemanticGraph.references`). For each definition, its
+  identifier uses (tree-sitter `identifier`/`type_identifier` nodes, attributed to the definition
+  with the greatest line <= the use) are resolved to a defining symbol - same file, then an
+  imported file, then a globally unique match - yielding `from_symbol -> to_symbol` edges. This is
+  the Cmd+click reference graph the spatial map navigates. Name- and import-scoped, not scope-aware:
+  a local binding colliding with a symbol name can still produce a false edge (documented, bounded
+  by the same limitation as the usage edges). The graph also carries each definition's doc comment
+  and each file's module blurb, so explanations are source-derived, not inferred.
 - Revisit stack-graphs later, as a hybrid, only if precise scope-aware resolution becomes
   necessary: stack-graphs for the languages it supports (Python/TS), the custom resolver for Rust
   and GDScript. Recorded here so the option is not lost.

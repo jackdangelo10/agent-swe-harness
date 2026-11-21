@@ -9,13 +9,15 @@ use serde::Serialize;
 use crate::lang::Language;
 use crate::source::SourceFile;
 
-use super::{extract, imports};
+use super::references::Reference;
+use super::{extract, imports, references};
 
 /// The schema version of the emitted graph JSON; bumped when the export shape changes.
-/// v1 was the node layer; v2 added `edges`; v3 adds each edge's `symbols` (used names).
-const SCHEMA_VERSION: u32 = 3;
+/// v1 was the node layer; v2 added `edges`; v3 adds each edge's `symbols` (used names); v4 adds
+/// per-definition `doc`, per-file `blurb`, and symbol-to-symbol `references`.
+const SCHEMA_VERSION: u32 = 4;
 
-/// A single declared construct in a file: its name, kind, and 1-based line.
+/// A single declared construct in a file: its name, kind, 1-based line, and doc comment.
 #[derive(Debug, Serialize)]
 pub struct Definition {
     /// The construct's declared name.
@@ -24,15 +26,21 @@ pub struct Definition {
     pub kind: String,
     /// The 1-based line where the construct is declared.
     pub line: usize,
+    /// The construct's doc comment (`///` or `##` lines above it), when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc: Option<String>,
 }
 
-/// A file node: a source file and the constructs it declares.
+/// A file node: a source file, its module blurb, and the constructs it declares.
 #[derive(Debug, Serialize)]
 pub struct FileNode {
     /// The file's normalized path, used as the node id.
     pub path: String,
     /// The file's language name (python, rust, gdscript, ...).
     pub language: String,
+    /// The file-level module blurb (Rust `//!` module-doc lines), when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blurb: Option<String>,
     /// The constructs declared in the file.
     pub definitions: Vec<Definition>,
 }
@@ -50,7 +58,7 @@ pub struct Edge {
     pub symbols: Vec<String>,
 }
 
-/// The whole semantic graph: a versioned set of file nodes and the import edges between them.
+/// The whole semantic graph: file nodes, the import edges, and symbol-to-symbol references.
 #[derive(Debug, Serialize)]
 pub struct SemanticGraph {
     /// The export schema version.
@@ -59,9 +67,12 @@ pub struct SemanticGraph {
     pub files: Vec<FileNode>,
     /// Directed edges between files, resolved only to files present in the scan.
     pub edges: Vec<Edge>,
+    /// Symbol-to-symbol reference edges (name- and import-scoped; see `references`).
+    pub references: Vec<Reference>,
 }
 
-/// Build the graph: a node per supported file (with its definitions) and the import edges.
+/// Build the graph: a node per supported file (with its definitions and blurb), the import edges,
+/// and the symbol-to-symbol reference edges.
 pub fn build(files: &[SourceFile]) -> SemanticGraph {
     // Index every scanned file so imports resolve only to files that actually exist.
     let index: HashSet<String> = files.iter().map(|file| normalize(&file.path.display().to_string())).collect();
@@ -72,7 +83,8 @@ pub fn build(files: &[SourceFile]) -> SemanticGraph {
         if let Some(definitions) = extract::definitions_in(file) {
             let path = normalize(&file.path.display().to_string());
             names.insert(path.clone(), definitions.iter().map(|definition| definition.name.clone()).collect());
-            nodes.push(FileNode { path, language: language_name(file.language).to_string(), definitions });
+            let blurb = extract::module_blurb(&file.content);
+            nodes.push(FileNode { path, language: language_name(file.language).to_string(), blurb, definitions });
         }
     }
     // Second pass: import edges, each annotated with the target symbols the source uses.
@@ -81,7 +93,14 @@ pub fn build(files: &[SourceFile]) -> SemanticGraph {
         let path = normalize(&file.path.display().to_string());
         edges.extend(imports::import_edges(file, &path, &index, &names));
     }
-    SemanticGraph { schema_version: SCHEMA_VERSION, files: nodes, edges }
+    // Third pass: symbol-to-symbol reference edges, scoped by the import edges just built.
+    let references = references::reference_edges(files, &nodes, &edges);
+    SemanticGraph { schema_version: SCHEMA_VERSION, files: nodes, edges, references }
+}
+
+/// Normalize a path for the export: strip a leading `./`. Shared with the reference resolver.
+pub(super) fn normalize_path(path: &str) -> String {
+    normalize(path)
 }
 
 impl SemanticGraph {
@@ -245,11 +264,11 @@ mod tests {
     fn builds_and_serializes() {
         let files = vec![file("src/a.py", "def f():\n    pass\n"), file("README.md", "# docs\n")];
         let graph = build(&files);
-        assert_eq!(graph.schema_version, 3);
+        assert_eq!(graph.schema_version, 4);
         assert_eq!(graph.files.len(), 1);
         assert_eq!(graph.files[0].language, "python");
         let json = graph.to_json().expect("json");
-        assert!(json.contains("\"schema_version\": 3"));
+        assert!(json.contains("\"schema_version\": 4"));
         assert!(json.contains("\"name\": \"f\""));
     }
 
@@ -269,7 +288,7 @@ mod tests {
             file("src/sub/b.py", "import src.a\ndef g():\n    pass\n"),
         ];
         let packages = aggregate(&build(&files));
-        assert_eq!(packages.schema_version, 3);
+        assert_eq!(packages.schema_version, 4);
         assert!(packages.packages.iter().any(|package| package.path == "src" && package.files == 1));
         assert!(packages.packages.iter().any(|package| package.path == "src/sub" && package.definitions == 1));
         // The cross-package import (src/sub -> src) is one weighted edge; intra-package edges drop.
@@ -301,7 +320,7 @@ mod tests {
             file("a.py", "def run():\n    pass\nclass Thing:\n    pass\n"),
         ];
         let index = symbol_index(&build(&files));
-        assert_eq!(index.schema_version, 3);
+        assert_eq!(index.schema_version, 4);
         // `run` is defined in both files; the sites come back sorted by (file, line).
         let run = index.symbols.iter().find(|symbol| symbol.name == "run").expect("run symbol");
         assert_eq!(run.definitions.len(), 2);

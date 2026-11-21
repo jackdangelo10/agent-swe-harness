@@ -156,5 +156,12 @@ invariants = ["every citation must resolve to a real construct in place", "a mov
 name = "SemanticIndex"
 kind = "subsystem"
 location = "src/semantic/"
-purpose = "Parses the active languages with tree-sitter and emits a deterministic graph (SemanticGraph: nodes = files with their definitions, edges = resolved imports; aggregate() rolls it up to a package/directory PackageGraph; symbol_index() keys definitions by name as a SymbolIndex) the spatial map and queries consume."
-invariants = ["generated from source, never from model memory", "unsupported languages are skipped, not guessed", "an edge is emitted only to a file present in the scan", "an edge's used-symbols are an import-scoped heuristic, not a scope-aware binding", "the JSON export carries a schema_version", "package aggregation drops intra-package edges"]
+purpose = "Parses the active languages with tree-sitter and emits a deterministic graph (SemanticGraph: nodes = files with their definitions and doc text, edges = resolved imports, references = symbol-to-symbol use edges; aggregate() rolls it up to a package/directory PackageGraph; symbol_index() keys definitions by name as a SymbolIndex) the spatial map and queries consume."
+invariants = ["generated from source, never from model memory", "unsupported languages are skipped, not guessed", "an edge is emitted only to a file present in the scan", "an edge's used-symbols and a reference edge are import-scoped, name-based heuristics, not scope-aware bindings", "the JSON export carries a schema_version", "package aggregation drops intra-package edges"]
+
+[[concept]]
+name = "Reference"
+kind = "type"
+location = "src/semantic/references.rs"
+purpose = "A resolved symbol-to-symbol reference edge (from_file/from_symbol uses to_file/to_symbol): the Cmd+click go-to-definition graph the spatial map navigates. Built by attributing each identifier use to its owning definition and resolving the name same-file, then imported-file, then globally-unique."
+invariants = ["name- and import-scoped, not scope-aware (a local name collision can still mis-resolve)", "a self-reference (name == owning definition) is never emitted", "only identifiers from tree-sitter nodes count, so comments and strings never create a reference"]
