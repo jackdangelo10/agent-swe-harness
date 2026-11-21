@@ -25,7 +25,10 @@ pub fn tree_sitter_language(language: Language) -> Option<TsLanguage> {
         Language::Python => Some(tree_sitter_python::LANGUAGE.into()),
         Language::Rust => Some(tree_sitter_rust::LANGUAGE.into()),
         Language::GdScript => Some(tree_sitter_gdscript::LANGUAGE.into()),
-        _ => None,
+        // The TSX grammar is a superset that parses .ts/.tsx and .js/.jsx (incl. JSX), so one
+        // grammar covers the whole TypeScript/JavaScript family the Language enum lumps together.
+        Language::TypeScript => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
+        Language::Go => Some(tree_sitter_go::LANGUAGE.into()),
     }
 }
 
@@ -66,17 +69,21 @@ mod tests {
         parser.parse(source, None).map(|tree| !tree.root_node().has_error()).unwrap_or(false)
     }
 
-    /// Every priority language parses with the pinned core, confirming ABI compatibility.
+    /// Every modeled language parses with the pinned core, confirming grammar ABI compatibility.
     #[test]
-    fn priority_languages_parse() {
+    fn modeled_languages_parse() {
         assert!(parses_clean(Language::Python, "def f():\n    return 1\n"));
         assert!(parses_clean(Language::Rust, "fn f() -> i32 { 1 }\n"));
         assert!(parses_clean(Language::GdScript, "func f():\n    return 1\n"));
+        assert!(parses_clean(Language::TypeScript, "function f(): number { return 1; }\n"));
+        assert!(parses_clean(Language::Go, "package main\nfunc f() int { return 1 }\n"));
     }
 
-    /// An unsupported language has no tree-sitter grammar here.
+    /// Every language the enum models has a tree-sitter grammar wired here.
     #[test]
-    fn unsupported_language_has_no_grammar() {
-        assert!(tree_sitter_language(Language::Go).is_none());
+    fn every_modeled_language_has_a_grammar() {
+        for language in [Language::TypeScript, Language::Python, Language::Rust, Language::Go, Language::GdScript] {
+            assert!(tree_sitter_language(language).is_some(), "{language:?} should have a grammar");
+        }
     }
 }

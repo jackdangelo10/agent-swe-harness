@@ -1,5 +1,6 @@
-//! Definition extraction: walk a file's tree-sitter parse tree and collect its declared
-//! constructs (functions, classes, structs, enums, traits, modules) with name, kind, and line.
+//! Definition extraction: walk a file's tree-sitter parse tree and collect its declared constructs
+//! (functions, classes, structs, enums, traits, modules, types) with name, kind, line, and doc,
+//! across Python, Rust, GDScript, TypeScript/JavaScript, and Go.
 
 use tree_sitter::{Node, Parser};
 
@@ -127,17 +128,8 @@ fn join_doc(parts: Vec<&str>) -> Option<String> {
 
 /// Walk the subtree under `node`, appending every definition it declares to `out`.
 fn collect(node: Node, source: &str, out: &mut Vec<Definition>) {
-    // A node that declares a construct contributes a definition. The name is its `name` field,
-    // except the GDScript constructor, which has no name field and is implicitly `_init`.
-    if let Some(kind) = definition_kind(node.kind()) {
-        let name = if node.kind() == "constructor_definition" {
-            Some("_init")
-        } else {
-            node.child_by_field_name("name").and_then(|name_node| name_node.utf8_text(source.as_bytes()).ok())
-        };
-        if let Some(name) = name {
-            out.push(Definition { name: name.to_string(), kind: kind.to_string(), line: node.start_position().row + 1, doc: None });
-        }
+    if let Some((name, kind)) = definition_of(node, source) {
+        out.push(Definition { name, kind: kind.to_string(), line: node.start_position().row + 1, doc: None });
     }
     // Recurse into children so nested definitions (methods, inner classes) are captured too.
     let mut cursor = node.walk();
@@ -146,10 +138,45 @@ fn collect(node: Node, source: &str, out: &mut Vec<Definition>) {
     }
 }
 
+/// The name and kind a node declares, or `None` when it declares no construct.
+///
+/// Most kinds come from `definition_kind` paired with the node's `name` field. Three need special
+/// handling: the GDScript constructor (`_init`, which has no name field); a Go `type_spec`, whose
+/// kind is struct/trait/type depending on its underlying type; and a TypeScript/JavaScript
+/// `const`/`let` bound to an arrow or function expression, which is a named function.
+fn definition_of(node: Node, source: &str) -> Option<(String, &'static str)> {
+    let name_text = |n: Node| n.child_by_field_name("name").and_then(|name| name.utf8_text(source.as_bytes()).ok()).map(str::to_string);
+    match node.kind() {
+        "constructor_definition" => Some(("_init".to_string(), "function")),
+        "type_spec" => {
+            let kind = match node.child_by_field_name("type").map(|underlying| underlying.kind()) {
+                Some("struct_type") => "struct",
+                Some("interface_type") => "trait",
+                _ => "type",
+            };
+            Some((name_text(node)?, kind))
+        }
+        // A Go alias declaration `type A = B` is a distinct node from a `type_spec`.
+        "type_alias" => Some((name_text(node)?, "type")),
+        "variable_declarator" => {
+            let value = node.child_by_field_name("value").map(|value| value.kind());
+            if matches!(value, Some("arrow_function" | "function_expression" | "function")) {
+                Some((name_text(node)?, "function"))
+            } else {
+                None
+            }
+        }
+        other => Some((name_text(node)?, definition_kind(other)?)),
+    }
+}
+
 /// The friendly construct kind for a tree-sitter node kind, or `None` when it is not a definition.
 ///
-/// The node kinds span Python/GDScript (`function_definition`, `class_definition`) and Rust
-/// (`function_item`, `struct_item`, `enum_item`, `trait_item`, `mod_item`).
+/// Spans Python/GDScript (`function_definition`, `class_definition`), Rust (`function_item`,
+/// `struct_item`, `enum_item`, `trait_item`, `mod_item`), TypeScript/JavaScript
+/// (`function_declaration`, `method_definition`, `class_declaration`, `interface_declaration`,
+/// `enum_declaration`, `type_alias_declaration`), and Go (`function_declaration`,
+/// `method_declaration`; a Go `type_spec` is handled in `definition_of`).
 fn definition_kind(node_kind: &str) -> Option<&'static str> {
     match node_kind {
         // function_signature_item is a bodiless trait method; constructor_definition is _init.
@@ -159,6 +186,12 @@ fn definition_kind(node_kind: &str) -> Option<&'static str> {
         "enum_item" => Some("enum"),
         "trait_item" => Some("trait"),
         "mod_item" => Some("module"),
+        // TypeScript/JavaScript and Go; `function_declaration` and `method_declaration` are shared.
+        "function_declaration" | "generator_function_declaration" | "method_definition" | "method_declaration" => Some("function"),
+        "class_declaration" | "abstract_class_declaration" => Some("class"),
+        "interface_declaration" => Some("trait"),
+        "enum_declaration" => Some("enum"),
+        "type_alias_declaration" => Some("type"),
         _ => None,
     }
 }
@@ -209,10 +242,40 @@ mod tests {
         assert!(gd.iter().any(|d| d.name == "_init" && d.kind == "function"));
     }
 
-    /// An unsupported language yields no extraction.
+    /// An unsupported language (an extension the harness does not model) yields no extraction.
     #[test]
     fn unsupported_language_is_none() {
-        assert!(definitions_in(&file("a.go", "package main\nfunc main() {}\n")).is_none());
+        assert!(definitions_in(&file("a.rb", "def main\nend\n")).is_none());
+    }
+
+    /// TypeScript functions, methods, classes, interfaces, enums, type aliases, and arrow-bound
+    /// consts are extracted with their kinds.
+    #[test]
+    fn extracts_typescript_definitions() {
+        let source = "export function top(): void {}\nclass C { method() {} }\ninterface I { m(): void }\nenum E { A }\ntype T = number;\nconst arrow = () => 1;\n";
+        let defs = definitions_in(&file("a.ts", source)).expect("supported");
+        let names: Vec<_> = defs.iter().map(|d| (d.name.as_str(), d.kind.as_str())).collect();
+        assert!(names.contains(&("top", "function")));
+        assert!(names.contains(&("method", "function")));
+        assert!(names.contains(&("C", "class")));
+        assert!(names.contains(&("I", "trait")));
+        assert!(names.contains(&("E", "enum")));
+        assert!(names.contains(&("T", "type")));
+        assert!(names.contains(&("arrow", "function")));
+    }
+
+    /// Go functions, methods, structs, and interfaces are extracted; a struct is a struct and an
+    /// interface maps to a trait.
+    #[test]
+    fn extracts_go_definitions() {
+        let source = "package main\nfunc Top() int { return 1 }\ntype S struct { x int }\ntype I interface { M() }\ntype Celsius = int\nfunc (s S) Method() {}\n";
+        let defs = definitions_in(&file("a.go", source)).expect("supported");
+        let names: Vec<_> = defs.iter().map(|d| (d.name.as_str(), d.kind.as_str())).collect();
+        assert!(names.contains(&("Top", "function")));
+        assert!(names.contains(&("S", "struct")));
+        assert!(names.contains(&("I", "trait")));
+        assert!(names.contains(&("Celsius", "type")));
+        assert!(names.contains(&("Method", "function")));
     }
 
     /// The module blurb is the Rust `//!` inner doc; a `///` or GDScript `##` member doc on the
