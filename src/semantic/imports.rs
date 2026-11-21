@@ -3,7 +3,7 @@
 //! `preload`/`load`/`extends`. An edge is emitted only when its target is a file present in the
 //! scan, so the graph never invents a dependency.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::{Node, Parser};
 
@@ -16,8 +16,9 @@ use super::tree_sitter_language;
 /// The set of normalized repo file paths an import may resolve to.
 pub type FileIndex = HashSet<String>;
 
-/// Resolve `file`'s imports to edges toward the repo files they reference.
-pub fn import_edges(file: &SourceFile, from: &str, index: &FileIndex) -> Vec<Edge> {
+/// Resolve `file`'s imports to edges toward the repo files they reference, annotating each edge
+/// with which of the target's symbols the source uses. `names` maps each file to its definitions.
+pub fn import_edges(file: &SourceFile, from: &str, index: &FileIndex, names: &SymbolNames) -> Vec<Edge> {
     let language = match file.language {
         Some(language) => language,
         None => return Vec::new(),
@@ -45,7 +46,49 @@ pub fn import_edges(file: &SourceFile, from: &str, index: &FileIndex) -> Vec<Edg
         Language::GdScript => gdscript_edges(tree.root_node(), source, from, index, &mut out),
         _ => {}
     }
+    annotate_symbols(&mut out, tree.root_node(), source, from, names);
     out
+}
+
+/// Map from a file's path to the set of symbol names it defines.
+pub type SymbolNames = HashMap<String, HashSet<String>>;
+
+/// Fill each edge's `symbols` with the target's definitions the source references.
+///
+/// Import-scoped and heuristic: a name counts only when it is a definition of the target, appears
+/// as an identifier in the source, and is not itself defined by the source (so a local symbol with
+/// the same name does not masquerade as a use of the imported one).
+fn annotate_symbols(out: &mut [Edge], root: Node, source: &[u8], from: &str, names: &SymbolNames) {
+    if out.is_empty() {
+        return;
+    }
+    let identifiers = collect_identifiers(root, source);
+    let own = names.get(from);
+    for edge in out.iter_mut() {
+        if let Some(target) = names.get(&edge.to) {
+            let mut used: Vec<String> = target
+                .iter()
+                .filter(|name| identifiers.contains(name.as_str()))
+                .filter(|name| own.is_none_or(|owned| !owned.contains(name.as_str())))
+                .cloned()
+                .collect();
+            used.sort();
+            edge.symbols = used;
+        }
+    }
+}
+
+/// Every identifier-like name that appears anywhere in the source.
+fn collect_identifiers(root: Node, source: &[u8]) -> HashSet<String> {
+    let mut identifiers = HashSet::new();
+    for_each(root, &mut |node| {
+        if matches!(node.kind(), "identifier" | "type_identifier" | "name") {
+            if let Ok(text) = node.utf8_text(source) {
+                identifiers.insert(text.to_string());
+            }
+        }
+    });
+    identifiers
 }
 
 /// Rust: a bodiless `mod foo;` references the file that holds that module.
@@ -193,9 +236,9 @@ fn resolve_res(raw: &str, index: &FileIndex) -> Option<String> {
     index.iter().filter(|path| path.ends_with(&format!("/{rel}"))).min().cloned()
 }
 
-/// Push a resolved edge.
+/// Push a resolved edge; its `symbols` are filled afterward by `annotate_symbols`.
 fn push(out: &mut Vec<Edge>, from: &str, to: &str, kind: &str) {
-    out.push(Edge { from: from.to_string(), to: to.to_string(), kind: kind.to_string() });
+    out.push(Edge { from: from.to_string(), to: to.to_string(), kind: kind.to_string(), symbols: Vec::new() });
 }
 
 /// Visit `node` and every descendant.
@@ -311,7 +354,7 @@ mod tests {
         let importer = file("src/check.rs", "mod baseline;\nmod project;\nmod absent;\n");
         // A decoy sibling src/baseline.rs must NOT be chosen for `mod baseline;` in check.rs.
         let idx = index(&["src/check.rs", "src/check/baseline.rs", "src/check/project/mod.rs", "src/baseline.rs"]);
-        let edges = import_edges(&importer, "src/check.rs", &idx);
+        let edges = import_edges(&importer, "src/check.rs", &idx, &SymbolNames::new());
         let targets: Vec<_> = edges.iter().map(|edge| (edge.to.as_str(), edge.kind.as_str())).collect();
         assert!(targets.contains(&("src/check/baseline.rs", "mod")));
         assert!(targets.contains(&("src/check/project/mod.rs", "mod")));
@@ -324,7 +367,7 @@ mod tests {
     #[test]
     fn rust_owner_mod_resolves_to_siblings() {
         let importer = file("src/lib.rs", "mod util;\n");
-        let edges = import_edges(&importer, "src/lib.rs", &index(&["src/lib.rs", "src/util.rs"]));
+        let edges = import_edges(&importer, "src/lib.rs", &index(&["src/lib.rs", "src/util.rs"]), &SymbolNames::new());
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].to, "src/util.rs");
     }
@@ -334,7 +377,7 @@ mod tests {
     fn rust_inline_mod_has_no_edge() {
         let importer = file("src/a.rs", "mod inner { fn f() {} }\n");
         let idx = index(&["src/a.rs", "src/inner.rs"]);
-        assert!(import_edges(&importer, "src/a.rs", &idx).is_empty());
+        assert!(import_edges(&importer, "src/a.rs", &idx, &SymbolNames::new()).is_empty());
     }
 
     /// Python absolute and relative imports resolve to module files.
@@ -342,7 +385,7 @@ mod tests {
     fn python_import_edges_resolve() {
         let importer = file("pkg/app.py", "import pkg.util\nfrom pkg.models import User\nfrom . import helper\n");
         let idx = index(&["pkg/app.py", "pkg/util.py", "pkg/models.py", "pkg/helper.py"]);
-        let edges = import_edges(&importer, "pkg/app.py", &idx);
+        let edges = import_edges(&importer, "pkg/app.py", &idx, &SymbolNames::new());
         let targets: Vec<_> = edges.iter().map(|edge| edge.to.as_str()).collect();
         assert!(targets.contains(&"pkg/util.py"));
         assert!(targets.contains(&"pkg/models.py"));
@@ -354,7 +397,7 @@ mod tests {
     fn python_relative_with_module_and_level_two() {
         let importer = file("pkg/sub/app.py", "from .widgets import W\nfrom ..util import helper\n");
         let idx = index(&["pkg/sub/app.py", "pkg/sub/widgets.py", "pkg/util.py"]);
-        let edges = import_edges(&importer, "pkg/sub/app.py", &idx);
+        let edges = import_edges(&importer, "pkg/sub/app.py", &idx, &SymbolNames::new());
         let targets: Vec<_> = edges.iter().map(|edge| edge.to.as_str()).collect();
         // `.widgets` stays in the current package; `..util` goes one package up.
         assert!(targets.contains(&"pkg/sub/widgets.py"));
@@ -369,7 +412,7 @@ mod tests {
             "extends \"res://actors/base.gd\"\nconst Bullet = preload(\"res://weapons/bullet.gd\")\nvar fx = load(\"res://fx/spark.gd\")\n",
         );
         let idx = index(&["actors/player.gd", "actors/base.gd", "weapons/bullet.gd", "fx/spark.gd"]);
-        let edges = import_edges(&importer, "actors/player.gd", &idx);
+        let edges = import_edges(&importer, "actors/player.gd", &idx, &SymbolNames::new());
         let kinds: Vec<_> = edges.iter().map(|edge| (edge.to.as_str(), edge.kind.as_str())).collect();
         assert!(kinds.contains(&("actors/base.gd", "extends")));
         assert!(kinds.contains(&("weapons/bullet.gd", "preload")));
@@ -380,6 +423,57 @@ mod tests {
     #[test]
     fn gdscript_extends_class_has_no_edge() {
         let importer = file("a.gd", "extends Node\nfunc f():\n    pass\n");
-        assert!(import_edges(&importer, "a.gd", &index(&["a.gd"])).is_empty());
+        assert!(import_edges(&importer, "a.gd", &index(&["a.gd"]), &SymbolNames::new()).is_empty());
+    }
+
+    /// A names map keyed by file.
+    fn names(entries: &[(&str, &[&str])]) -> SymbolNames {
+        entries.iter().map(|(file, syms)| (file.to_string(), syms.iter().map(|s| s.to_string()).collect())).collect()
+    }
+
+    /// An edge is annotated with the target's symbols the source references, and only those.
+    #[test]
+    fn edges_carry_used_symbols() {
+        let importer = file("pkg/app.py", "from pkg.util import helper\nhelper()\ndef run():\n    pass\n");
+        let idx = index(&["pkg/app.py", "pkg/util.py"]);
+        let map = names(&[("pkg/util.py", &["helper", "other"]), ("pkg/app.py", &["run"])]);
+        let edges = import_edges(&importer, "pkg/app.py", &idx, &map);
+        let edge = edges.iter().find(|edge| edge.to == "pkg/util.py").expect("edge to util");
+        // `helper` is referenced; `other` is not; so only `helper` is attributed.
+        assert_eq!(edge.symbols, vec!["helper".to_string()]);
+    }
+
+    /// A symbol the source defines itself is not attributed as a use of the import.
+    #[test]
+    fn self_defined_symbol_is_not_a_use() {
+        let importer = file("a.py", "from b import run\nrun()\ndef run():\n    pass\n");
+        let idx = index(&["a.py", "b.py"]);
+        // Both a and b define `run`; a's own definition must not count as a use of b's.
+        let map = names(&[("b.py", &["run"]), ("a.py", &["run"])]);
+        let edges = import_edges(&importer, "a.py", &idx, &map);
+        let edge = edges.iter().find(|edge| edge.to == "b.py").expect("edge to b");
+        assert!(edge.symbols.is_empty());
+    }
+
+    /// A Rust `mod` edge carries the submodule symbols the parent references.
+    #[test]
+    fn rust_mod_edge_carries_used_symbols() {
+        let importer = file("src/check.rs", "mod baseline;\nfn run() { baseline::apply(); }\n");
+        let idx = index(&["src/check.rs", "src/check/baseline.rs"]);
+        let map = names(&[("src/check/baseline.rs", &["apply", "parse"]), ("src/check.rs", &["run"])]);
+        let edges = import_edges(&importer, "src/check.rs", &idx, &map);
+        let edge = edges.iter().find(|edge| edge.to == "src/check/baseline.rs").expect("mod edge");
+        // `apply` is referenced via `baseline::apply`; `parse` is not.
+        assert_eq!(edge.symbols, vec!["apply".to_string()]);
+    }
+
+    /// An edge whose target has no names entry gets empty symbols, without panicking.
+    #[test]
+    fn edge_without_target_names_has_empty_symbols() {
+        let importer = file("a.py", "import b\nb.thing()\n");
+        let idx = index(&["a.py", "b.py"]);
+        let edges = import_edges(&importer, "a.py", &idx, &SymbolNames::new());
+        let edge = edges.iter().find(|edge| edge.to == "b.py").expect("edge to b");
+        assert!(edge.symbols.is_empty());
     }
 }

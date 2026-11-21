@@ -41,11 +41,12 @@ because stack-graphs does not cover two of the three priority languages and auth
 for Rust and GDScript is disproportionate to the value.
 
 Sequencing:
-- Now: a symbol index (`swe-harness graph --symbols`) - every definition keyed by name, with its
+- Done: a symbol index (`swe-harness graph --symbols`) - every definition keyed by name, with its
   file/kind/line. Fully accurate; directly answers "where is X defined" and flags ambiguous names.
-- Next: import-scoped usage edges - which of a target file's symbols the importing file references,
-  gated by a real import edge and excluding the importer's own definitions. Documented as a
-  heuristic (import-scoped, not scope-aware).
+- Done: import-scoped usage edges - each import edge carries the `symbols` of the target that the
+  importing file references, gated by the real import edge and excluding the importer's own
+  definitions (so a local name does not masquerade as a use of the imported one). Heuristic
+  (import-scoped, not scope-aware), and labeled as such on the Edge field.
 - Revisit stack-graphs later, as a hybrid, only if precise scope-aware resolution becomes
   necessary: stack-graphs for the languages it supports (Python/TS), the custom resolver for Rust
   and GDScript. Recorded here so the option is not lost.

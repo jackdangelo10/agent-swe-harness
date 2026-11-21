@@ -1,7 +1,7 @@
 //! The semantic graph data types and their JSON serialization: a node per supported source file,
 //! each carrying the constructs it declares. The stable, versioned export the spatial map consumes.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -12,8 +12,8 @@ use crate::source::SourceFile;
 use super::{extract, imports};
 
 /// The schema version of the emitted graph JSON; bumped when the export shape changes.
-/// v1 was the node layer; v2 adds the `edges` field.
-const SCHEMA_VERSION: u32 = 2;
+/// v1 was the node layer; v2 added `edges`; v3 adds each edge's `symbols` (used names).
+const SCHEMA_VERSION: u32 = 3;
 
 /// A single declared construct in a file: its name, kind, and 1-based line.
 #[derive(Debug, Serialize)]
@@ -46,6 +46,8 @@ pub struct Edge {
     pub to: String,
     /// The reference form: import, mod, preload, or extends.
     pub kind: String,
+    /// Which of the target's symbols the source references (import-scoped heuristic; may be empty).
+    pub symbols: Vec<String>,
 }
 
 /// The whole semantic graph: a versioned set of file nodes and the import edges between them.
@@ -64,14 +66,20 @@ pub fn build(files: &[SourceFile]) -> SemanticGraph {
     // Index every scanned file so imports resolve only to files that actually exist.
     let index: HashSet<String> = files.iter().map(|file| normalize(&file.path.display().to_string())).collect();
     let mut nodes = Vec::new();
+    let mut names: HashMap<String, HashSet<String>> = HashMap::new();
+    // First pass: definitions become nodes, and the names per file feed usage resolution.
+    for file in files {
+        if let Some(definitions) = extract::definitions_in(file) {
+            let path = normalize(&file.path.display().to_string());
+            names.insert(path.clone(), definitions.iter().map(|definition| definition.name.clone()).collect());
+            nodes.push(FileNode { path, language: language_name(file.language).to_string(), definitions });
+        }
+    }
+    // Second pass: import edges, each annotated with the target symbols the source uses.
     let mut edges = Vec::new();
     for file in files {
         let path = normalize(&file.path.display().to_string());
-        // Supported files become nodes; unsupported ones (docs, config) are skipped.
-        if let Some(definitions) = extract::definitions_in(file) {
-            nodes.push(FileNode { path: path.clone(), language: language_name(file.language).to_string(), definitions });
-        }
-        edges.extend(imports::import_edges(file, &path, &index));
+        edges.extend(imports::import_edges(file, &path, &index, &names));
     }
     SemanticGraph { schema_version: SCHEMA_VERSION, files: nodes, edges }
 }
@@ -247,11 +255,11 @@ mod tests {
     fn builds_and_serializes() {
         let files = vec![file("src/a.py", "def f():\n    pass\n"), file("README.md", "# docs\n")];
         let graph = build(&files);
-        assert_eq!(graph.schema_version, 2);
+        assert_eq!(graph.schema_version, 3);
         assert_eq!(graph.files.len(), 1);
         assert_eq!(graph.files[0].language, "python");
         let json = graph.to_json().expect("json");
-        assert!(json.contains("\"schema_version\": 2"));
+        assert!(json.contains("\"schema_version\": 3"));
         assert!(json.contains("\"name\": \"f\""));
     }
 
@@ -271,7 +279,7 @@ mod tests {
             file("src/sub/b.py", "import src.a\ndef g():\n    pass\n"),
         ];
         let packages = aggregate(&build(&files));
-        assert_eq!(packages.schema_version, 2);
+        assert_eq!(packages.schema_version, 3);
         assert!(packages.packages.iter().any(|package| package.path == "src" && package.files == 1));
         assert!(packages.packages.iter().any(|package| package.path == "src/sub" && package.definitions == 1));
         // The cross-package import (src/sub -> src) is one weighted edge; intra-package edges drop.
@@ -303,7 +311,7 @@ mod tests {
             file("a.py", "def run():\n    pass\nclass Thing:\n    pass\n"),
         ];
         let index = symbol_index(&build(&files));
-        assert_eq!(index.schema_version, 2);
+        assert_eq!(index.schema_version, 3);
         // `run` is defined in both files; the sites come back sorted by (file, line).
         let run = index.symbols.iter().find(|symbol| symbol.name == "run").expect("run symbol");
         assert_eq!(run.definitions.len(), 2);
