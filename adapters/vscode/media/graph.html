@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-{{nonce}}'; script-src 'nonce-{{nonce}}';">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Harness Atlas</title>
+  <style nonce="{{nonce}}">
+    :root {
+      --bg: var(--vscode-editor-background);
+      --fg: var(--vscode-editor-foreground);
+      --muted: var(--vscode-descriptionForeground, #8a94a0);
+      --accent: var(--vscode-textLink-foreground, #3794ff);
+      --line: var(--vscode-panel-border, #454545);
+      --surface: var(--vscode-editorWidget-background, #252526);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--vscode-font-family, sans-serif); font-size: 13px; }
+    .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
+    .bar button { background: none; border: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0; }
+    .bar button:disabled { color: var(--muted); cursor: default; }
+    .bar .sep { color: var(--muted); }
+    .bar .stat { margin-left: auto; color: var(--muted); }
+    .wrap { display: grid; grid-template-columns: 1fr 320px; height: calc(100vh - 38px); }
+    .stage-wrap { overflow: auto; position: relative; }
+    .stage { position: relative; }
+    svg { position: absolute; inset: 0; overflow: visible; }
+    .edge { stroke: var(--line); fill: none; }
+    .edge.lit { stroke: var(--accent); }
+    .edge.dim { opacity: 0.2; }
+    .node { position: absolute; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; cursor: pointer; white-space: nowrap; text-align: left; color: var(--fg); font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; }
+    .node:hover { border-color: var(--accent); }
+    .node.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .node.dim { opacity: 0.35; }
+    .node .sub { display: block; color: var(--muted); font-size: 10px; }
+    .panel { border-left: 1px solid var(--line); padding: 14px; overflow: auto; }
+    .panel h3 { margin: 0; font-family: var(--vscode-editor-font-family, monospace); color: var(--accent); font-size: 14px; }
+    .panel .path { color: var(--muted); font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; word-break: break-all; margin-top: 2px; }
+    .panel .meta { color: var(--muted); font-size: 11px; margin: 6px 0; }
+    .rel { margin-top: 10px; }
+    .rel .lbl { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+    .rel .vals { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; }
+    .rel .vals span { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
+    .defs { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+    .defs .d { display: flex; justify-content: space-between; gap: 10px; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; padding: 2px 0; border-bottom: 1px solid var(--line); }
+    .defs .d .k { color: var(--muted); font-size: 10px; text-transform: uppercase; white-space: nowrap; }
+    .hint { color: var(--muted); padding: 2px; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <span id="nav"></span>
+    <span class="stat" id="stat">Loading&hellip;</span>
+  </div>
+  <div class="wrap">
+    <div class="stage-wrap"><div class="stage" id="stage"><svg id="wires"></svg></div></div>
+    <aside class="panel" id="panel"><p class="hint">Generating the map&hellip;</p></aside>
+  </div>
+  <script nonce="{{nonce}}">
+    const vscode = acquireVsCodeApi();
+    const PAD = 20, COL = 190, ROW = 32, NW = 160, NH = 24;
+    const SVGNS = "http://www.w3.org/2000/svg";
+    const stage = document.getElementById("stage");
+    const svg = document.getElementById("wires");
+    const panel = document.getElementById("panel");
+    const stat = document.getElementById("stat");
+    const nav = document.getElementById("nav");
+    let fileData = null, pkgData = null, level = "packages";
+    let nodes = [], edges = [], byId = {}, edgeEls = [];
+
+    window.addEventListener("message", event => {
+      if (event.data && event.data.type === "graph") { fileData = event.data.files; pkgData = event.data.packages; show("packages"); }
+    });
+    vscode.postMessage({ type: "ready" });
+
+    function dirOf(p) { const c = p.lastIndexOf("/"); return c < 0 ? "" : p.slice(0, c); }
+    function baseOf(p) { return p.split("/").pop() || p; }
+
+    function show(next) {
+      level = next;
+      if (level === "packages") {
+        nodes = pkgData.packages.map(p => ({ id: p.path, label: p.path, kind: "package", files: p.files, defs: p.definitions }));
+        edges = pkgData.edges.map(e => ({ from: e.from, to: e.to, weight: e.weight, symbols: [] }));
+      } else {
+        const members = fileData.files.filter(f => dirOf(f.path) === level);
+        nodes = members.map(f => ({ id: f.path, label: baseOf(f.path), kind: "file", lang: f.language, defList: f.definitions }));
+        const ids = new Set(nodes.map(n => n.id));
+        edges = fileData.edges.filter(e => ids.has(e.from) && ids.has(e.to)).map(e => ({ from: e.from, to: e.to, weight: 1, symbols: e.symbols || [] }));
+      }
+      byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+      layout();
+      render();
+      crumbs();
+      if (level === "packages") {
+        stat.textContent = nodes.length + " packages · " + edges.length + " edges";
+        panel.innerHTML = '<p class="hint">Click a package to open its files.</p>';
+      } else {
+        stat.textContent = level + " · " + nodes.length + " files";
+        panel.innerHTML = '<p class="hint">Select a file to read its constructs.</p>';
+      }
+    }
+
+    function layout() {
+      const children = {};
+      nodes.forEach(n => { children[n.id] = []; });
+      edges.forEach(e => { if (children[e.from]) children[e.from].push(e.to); });
+      const incoming = new Set(edges.map(e => e.to));
+      const depth = {}, queue = [];
+      nodes.filter(n => !incoming.has(n.id)).forEach(n => { depth[n.id] = 0; queue.push(n.id); });
+      while (queue.length) { const u = queue.shift(); for (const v of children[u]) { if (depth[v] === undefined) { depth[v] = depth[u] + 1; queue.push(v); } } }
+      const byDepth = {};
+      nodes.forEach(n => { n.depth = depth[n.id] === undefined ? 0 : depth[n.id]; (byDepth[n.depth] = byDepth[n.depth] || []).push(n); });
+      let maxRows = 0, maxDepth = 0;
+      Object.keys(byDepth).forEach(k => {
+        const list = byDepth[k].sort((a, b) => (a.id < b.id ? -1 : 1));
+        list.forEach((n, row) => { n.x = PAD + n.depth * COL; n.y = PAD + row * ROW; });
+        maxRows = Math.max(maxRows, list.length); maxDepth = Math.max(maxDepth, Number(k));
+      });
+      const w = PAD * 2 + maxDepth * COL + NW, h = PAD * 2 + Math.max(1, maxRows) * ROW;
+      stage.style.width = w + "px"; stage.style.height = h + "px";
+      svg.setAttribute("viewBox", "0 0 " + w + " " + h); svg.setAttribute("width", w); svg.setAttribute("height", h);
+    }
+
+    function render() {
+      svg.innerHTML = "";
+      stage.querySelectorAll(".node").forEach(e => e.remove());
+      edgeEls = edges.map(e => {
+        const a = byId[e.from], b = byId[e.to];
+        const line = document.createElementNS(SVGNS, "line");
+        line.setAttribute("x1", a.x + NW); line.setAttribute("y1", a.y + NH / 2);
+        line.setAttribute("x2", b.x); line.setAttribute("y2", b.y + NH / 2);
+        line.setAttribute("class", "edge");
+        line.setAttribute("stroke-width", 1 + Math.min(e.weight, 10) * 0.25);
+        line.dataset.from = e.from; line.dataset.to = e.to;
+        svg.appendChild(line); return line;
+      });
+      nodes.forEach(n => {
+        const el = document.createElement("button");
+        el.className = "node"; el.style.left = n.x + "px"; el.style.top = n.y + "px"; el.style.width = NW + "px";
+        el.innerHTML = '<span>' + n.label + '</span><span class="sub">' + (n.kind === "package" ? n.files + " files" : n.lang) + "</span>";
+        el.addEventListener("click", () => onClick(n));
+        stage.appendChild(el); n.el = el;
+      });
+    }
+
+    function onClick(n) { if (level === "packages") { show(n.id); } else { select(n.id); } }
+
+    function select(id) {
+      const n = byId[id]; if (!n) { return; }
+      const deps = edges.filter(e => e.from === id);
+      const usedBy = edges.filter(e => e.to === id);
+      const touch = new Set([id, ...deps.map(e => e.to), ...usedBy.map(e => e.from)]);
+      edgeEls.forEach(line => { const on = line.dataset.from === id || line.dataset.to === id; line.classList.toggle("lit", on); line.classList.toggle("dim", !on); });
+      nodes.forEach(m => { m.el.classList.toggle("active", m.id === id); m.el.classList.toggle("dim", !touch.has(m.id)); });
+      n.el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const chip = e => '<span>' + baseOf(e.to) + (e.symbols && e.symbols.length ? " (" + e.symbols.join(", ") + ")" : "") + "</span>";
+      const used = edges.filter(e => e.from === id).map(chip).join("") || '<span class="k">none</span>';
+      const by = usedBy.map(e => '<span>' + baseOf(e.from) + "</span>").join("") || '<span class="k">none</span>';
+      const defs = n.defList && n.defList.length
+        ? '<div class="defs">' + n.defList.map(d => '<div class="d"><span>' + d.name + '</span><span class="k">' + d.kind + " · L" + d.line + "</span></div>").join("") + "</div>"
+        : '<p class="hint">No top-level constructs.</p>';
+      panel.innerHTML = "<h3>" + n.label + '</h3><div class="path">' + n.id + '</div><div class="meta">' + n.lang + " · " + n.defList.length + " constructs</div>"
+        + '<div class="rel"><div class="lbl">Imports</div><div class="vals">' + used + "</div></div>"
+        + '<div class="rel"><div class="lbl">Imported by</div><div class="vals">' + by + "</div></div>" + defs;
+    }
+
+    function crumbs() {
+      nav.innerHTML = level === "packages"
+        ? '<button disabled>Packages</button>'
+        : '<button id="top">Packages</button> <span class="sep">&rsaquo;</span> ' + level;
+      const top = document.getElementById("top");
+      if (top) { top.addEventListener("click", () => show("packages")); }
+    }
+  </script>
+</body>
+</html>

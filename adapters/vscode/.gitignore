@@ -1,0 +1,4 @@
+# Dependencies and build output (the source is committed; these are not)
+node_modules/
+out/
+*.vsix

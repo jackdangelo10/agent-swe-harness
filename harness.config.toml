@@ -29,7 +29,8 @@ allow_transient_outside = false
 # `exclude` globs then drop generated or vendored files. Matched forward-slash separated,
 # with `*` within a segment and `**` across directories.
 # include = ["src/**", "scripts/**"]
-# exclude = ["**/*.gen.*", "vendor/**", "addons/**"]
+[files]
+exclude = ["**/node_modules/**", "**/out/**"]
 
 # [docs]
 # Markdown files appended verbatim to the generated CLAUDE.md / AGENTS.md, so the generated

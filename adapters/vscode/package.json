@@ -1,0 +1,41 @@
+{
+  "name": "swe-harness-atlas",
+  "displayName": "Harness Atlas",
+  "description": "A spatial map of your codebase, generated from source by swe-harness graph.",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "commands": [
+      {
+        "command": "swe-harness.openGraph",
+        "title": "Harness Atlas: Open Codebase Map"
+      }
+    ],
+    "configuration": {
+      "title": "Harness Atlas",
+      "properties": {
+        "swe-harness.binary": {
+          "type": "string",
+          "default": "swe-harness",
+          "description": "Path to the swe-harness binary."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "20.14.0",
+    "@types/vscode": "1.90.0",
+    "typescript": "5.5.4"
+  }
+}
