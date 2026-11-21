@@ -23,6 +23,7 @@ use serde::Serialize;
 
 use crate::cli::CheckArgs;
 use crate::config::HarnessConfig;
+use crate::commands::verify;
 use crate::report;
 use crate::rules::{RuleSet, Tier};
 use crate::source;
@@ -89,6 +90,12 @@ pub fn run(args: &CheckArgs) -> Result<bool> {
     // Project check scripts run here, on `check`, not inside `evaluate`, so `score` does not
     // execute them. Their findings are appended and the tallies recomputed.
     report.findings.extend(project::script_check(&config));
+    // `--changed` keeps only findings in the verification change set, so pre-existing violations
+    // elsewhere do not mask it. The whole repo is still evaluated first, so cross-file checks
+    // (override resolution, duplication, cycles) keep their full context.
+    if args.changed {
+        retain_changed(&mut report, &config);
+    }
     report.blocking = report.findings.iter().filter(|finding| finding.blocking).count();
     report.flagged = report.findings.iter().filter(|finding| finding.tier == "flag").count();
     // Parity mode reports the script's hits the harness misses, instead of the gate.
@@ -97,6 +104,20 @@ pub fn run(args: &CheckArgs) -> Result<bool> {
     }
     report::print(&report, args.scan.format)?;
     Ok(report.blocking == 0)
+}
+
+/// Drop every finding whose file is not in the verification change set.
+///
+/// Paths are canonicalized on both sides so an absolute ledger path and a relative scan path for
+/// the same file compare equal; a change set that is empty leaves no findings.
+fn retain_changed(report: &mut Report, config: &HarnessConfig) {
+    let changed: HashSet<PathBuf> = verify::changed_files(&config.workspace.dir)
+        .iter()
+        .filter_map(|path| std::fs::canonicalize(path).ok())
+        .collect();
+    report
+        .findings
+        .retain(|finding| std::fs::canonicalize(&finding.path).map(|path| changed.contains(&path)).unwrap_or(false));
 }
 
 /// Compare a replaced checker script's hits against the harness's, reporting the gaps.

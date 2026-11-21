@@ -19,8 +19,8 @@ use crate::config::HarnessConfig;
 
 mod ledger;
 
-pub use ledger::record_touched;
-use ledger::{changed_files, clear_ledger, fingerprint, CLEAN};
+pub use ledger::{changed_files, record_session_baseline, record_shell_changes, record_touched};
+use ledger::{clear_ledger, fingerprint, CLEAN};
 
 /// The judgment a verification agent, or the gate, assigns to a principle or a change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

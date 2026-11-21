@@ -2,10 +2,12 @@
 //!
 //! Each handler reads the hook's JSON payload from stdin and speaks the Claude Code hook
 //! protocol back on stdout (or stderr with a non-zero exit), so the harness intercepts the
-//! agent in real time rather than waiting to be run. The three events form the enforcement
-//! loop: `post-edit` catches cheap mechanical violations the moment a file is written,
-//! `stop` refuses to let the turn end until the change set is verified, and `session-start`
-//! injects the live rules and gate state every session.
+//! agent in real time rather than waiting to be run. The handlers form the enforcement loop:
+//! `post-edit` catches cheap mechanical violations the moment a file is written, `post-bash`
+//! folds any source file a shell command changed into the change set, `pre-tool-use` guards
+//! shell commands before they run, `stop` refuses to let the turn end until the change set is
+//! verified, and `session-start` injects the live rules and gate state (and snapshots the
+//! session's git baseline) every session.
 
 use std::io::Read;
 use std::path::Path;
@@ -30,10 +32,22 @@ pub fn run(args: &HookArgs) -> Result<bool> {
     let ruleset = RuleSet::load(&args.rules)?;
     match args.event {
         HookEvent::PostEdit => post_edit(&config, &ruleset),
+        HookEvent::PostBash => post_bash(&config),
         HookEvent::PreToolUse => pre_tool_use(&config),
         HookEvent::Stop => stop(&config),
         HookEvent::SessionStart => session_start(&config),
     }
+}
+
+/// PostToolUse on Bash: fold any source file a shell command changed into the ledger.
+///
+/// Shell edits bypass the edit-tool hook, so without this a file written by sed or a script
+/// would never enter the change set. The change is read from git (dirty source files not dirty
+/// at session start), not the payload, so the stdin is simply drained to keep the protocol clean.
+fn post_bash(config: &HarnessConfig) -> Result<bool> {
+    let _ = read_stdin();
+    verify::record_shell_changes(&config.workspace.dir)?;
+    Ok(true)
 }
 
 /// PreToolUse: apply the command guard to a shell command before it runs.
@@ -162,6 +176,11 @@ fn stop(config: &HarnessConfig) -> Result<bool> {
 
 /// SessionStart: inject the live rules reminder and current gate state into the session.
 fn session_start(config: &HarnessConfig) -> Result<bool> {
+    // Snapshot the files already dirty in git, so later shell edits can be told from pre-existing
+    // dirt. A read-only failure here must not abort the session, so it is reported, not propagated.
+    if let Err(error) = verify::record_session_baseline(&config.workspace.dir) {
+        eprintln!("swe-harness: could not record the session baseline: {error}");
+    }
     let mut context = String::new();
     // State the enforcement contract up front.
     context.push_str(

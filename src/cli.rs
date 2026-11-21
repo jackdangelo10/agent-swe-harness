@@ -127,6 +127,8 @@ pub struct HookArgs {
 pub enum HookEvent {
     /// PostToolUse on an edit: check the edited file and feed violations back to Claude.
     PostEdit,
+    /// PostToolUse on a shell command: fold any source file it changed into the change set.
+    PostBash,
     /// PreToolUse on a shell command: apply the command guard (deny/ask rules).
     PreToolUse,
     /// Stop: block the turn from ending until the change set is verified.
@@ -204,6 +206,10 @@ pub struct CheckArgs {
     /// Parity mode: run this command and report its hits that the harness does not.
     #[arg(long)]
     pub parity: Option<String>,
+    /// Scan only the current verification change set (the session's touched source files)
+    /// instead of the given paths, so pre-existing violations elsewhere do not mask it.
+    #[arg(long)]
+    pub changed: bool,
 }
 
 /// Arguments for `swe-harness score`.

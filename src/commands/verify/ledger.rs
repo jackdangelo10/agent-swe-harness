@@ -1,14 +1,20 @@
-//! The change set and its fingerprint: the touched-files ledger behind the gate.
+//! The change set and its fingerprint: the ledger of source files changed this session.
 //!
-//! The gate is scoped to the files the agent edited this session, not the whole uncommitted
-//! tree. The PostToolUse hook records each edited path here via `record_touched`, and the
-//! gate fingerprints those files' current contents. Pre-existing dirty files and tool-written
-//! scaffolding (such as `swe-harness init`'s output) never enter the ledger, so they never
-//! trip the gate.
+//! The gate is scoped to the source files the agent changed this session, not the whole
+//! uncommitted tree. The PostToolUse edit hook records each edited path via `record_touched`,
+//! and the PostToolUse Bash hook folds in shell edits via `record_shell_changes` (files git
+//! reports dirty now but not at the session baseline captured by `record_session_baseline`).
+//! Only source files count (`is_source`), so notes, docs, and config never trip the gate, and
+//! pre-existing dirty files and tool-written scaffolding (such as `swe-harness init`'s output)
+//! never enter it. The gate fingerprints the change set's current contents.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{Context, Result};
+
+use crate::lang::Language;
 
 /// The sentinel fingerprint for a change set with nothing touched.
 pub const CLEAN: &str = "clean";
@@ -95,15 +101,102 @@ fn read_ledger(workspace: &str) -> Vec<String> {
     text.lines().filter(|line| !line.trim().is_empty()).map(str::to_string).collect()
 }
 
-/// List the current change set: the touched files that still exist.
+/// List the current change set: the touched source files that still exist.
+///
+/// Only files the harness checks (a known source language) count, so a change touching only
+/// notes, docs, or config produces an empty change set and needs no verification swarm.
 pub fn changed_files(workspace: &str) -> Vec<String> {
     let mut files: Vec<String> = read_ledger(workspace)
         .into_iter()
         .filter(|path| Path::new(path).exists())
+        .filter(|path| is_source(path))
         .collect();
     files.sort();
     files.dedup();
     files
+}
+
+/// Whether a path is a source file the harness checks (so it belongs in the verification gate).
+fn is_source(path: &str) -> bool {
+    Language::from_path(Path::new(path)).is_some()
+}
+
+/// The path to the session's pre-existing-dirty snapshot under the workspace.
+fn baseline_dirty_path(workspace: &str) -> PathBuf {
+    PathBuf::from(workspace).join("verification").join("baseline_dirty.txt")
+}
+
+/// Snapshot the files already dirty in git at session start, so a later shell edit can be told
+/// apart from pre-existing dirt. Write-if-absent, so a resume keeps the original baseline.
+pub fn record_session_baseline(workspace: &str) -> Result<()> {
+    let path = baseline_dirty_path(workspace);
+    if path.exists() {
+        return Ok(());
+    }
+    let dir = PathBuf::from(workspace).join("verification");
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let text = format!("{}\n", git_status_paths().join("\n"));
+    std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))
+}
+
+/// The set of repo-relative paths that were already dirty at session start.
+///
+/// A missing baseline (no session-start snapshot yet) is an empty set. Any other read error is
+/// reported and also treated as empty, so an unreadable baseline is never silently dropped.
+fn baseline_dirty(workspace: &str) -> HashSet<String> {
+    let path = baseline_dirty_path(workspace);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => text.lines().filter(|line| !line.trim().is_empty()).map(str::to_string).collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashSet::new(),
+        Err(error) => {
+            eprintln!("swe-harness: could not read baseline {}: {error}", path.display());
+            HashSet::new()
+        }
+    }
+}
+
+/// Record every source file dirty in git now but not dirty at session start - a shell edit the
+/// edit-tool ledger would miss. Called by the post-bash hook after each shell command.
+pub fn record_shell_changes(workspace: &str) -> Result<()> {
+    let baseline = baseline_dirty(workspace);
+    for rel in new_dirty(&git_status_paths(), &baseline) {
+        // Record the absolute path, matching what the edit-tool hook stores.
+        let abs = std::fs::canonicalize(&rel).map(|path| path.to_string_lossy().to_string()).unwrap_or(rel);
+        record_touched(workspace, &abs)?;
+    }
+    Ok(())
+}
+
+/// The source files in `current` (git-dirty paths) that were not already dirty at session start.
+fn new_dirty(current: &[String], baseline: &HashSet<String>) -> Vec<String> {
+    current.iter().filter(|rel| !baseline.contains(rel.as_str()) && is_source(rel)).cloned().collect()
+}
+
+/// The repo-relative paths git reports as changed, or empty when git is unavailable or this is
+/// not a repo. `--untracked-files=all` lists files inside a new directory individually, so a
+/// source file a shell command creates there is seen rather than hidden behind the directory.
+fn git_status_paths() -> Vec<String> {
+    let output = match Command::new("git").args(["status", "--porcelain", "--untracked-files=all"]).output() {
+        Ok(output) if output.status.success() => output.stdout,
+        _ => return Vec::new(),
+    };
+    parse_porcelain(&String::from_utf8_lossy(&output))
+}
+
+/// Parse `git status --porcelain` v1 output into its paths. A rename entry contributes its
+/// destination path.
+fn parse_porcelain(text: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    for line in text.lines() {
+        // Each line is a two-char status, a space, then the path ("old -> new" for a rename).
+        if line.len() < 4 {
+            continue;
+        }
+        let rest = &line[3..];
+        let path = rest.rsplit(" -> ").next().unwrap_or(rest);
+        paths.push(path.trim().trim_matches('"').to_string());
+    }
+    paths
 }
 
 /// Assemble the material whose hash fingerprints the change set.
@@ -206,6 +299,56 @@ mod tests {
         clear_ledger(workspace).expect("clear");
         assert_eq!(fingerprint(workspace), CLEAN);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The change set excludes non-source files, so a notes-only change needs no swarm.
+    #[test]
+    fn changed_files_excludes_non_source() {
+        let root = temp_dir("source");
+        let workspace = root.join("ai_workspace");
+        let workspace = workspace.to_str().unwrap();
+        let code = root.join("a.rs");
+        let note = root.join("b.md");
+        std::fs::write(&code, "fn a() {}").expect("write code");
+        std::fs::write(&note, "# note").expect("write note");
+        record_touched(workspace, code.to_str().unwrap()).expect("record code");
+        record_touched(workspace, note.to_str().unwrap()).expect("record note");
+        let changed = changed_files(workspace);
+        assert_eq!(changed.len(), 1, "only the source file is in the change set");
+        assert!(changed[0].contains("a.rs"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// new_dirty keeps source files not already dirty at session start, and drops the rest.
+    #[test]
+    fn new_dirty_excludes_baselined_and_non_source() {
+        let baseline: HashSet<String> = ["old.gd".to_string()].into_iter().collect();
+        let current = vec!["old.gd".to_string(), "new.rs".to_string(), "notes.md".to_string()];
+        assert_eq!(new_dirty(&current, &baseline), vec!["new.rs"]);
+    }
+
+    /// The session baseline round-trips and is write-if-absent, so a resume keeps the original.
+    #[test]
+    fn session_baseline_is_write_if_absent() {
+        let root = temp_dir("baseline");
+        let workspace = root.join("ai_workspace");
+        let workspace = workspace.to_str().unwrap();
+        // The first snapshot writes the baseline file.
+        record_session_baseline(workspace).expect("first snapshot");
+        assert!(baseline_dirty_path(workspace).exists());
+        // Seed a known value, then a second snapshot must not overwrite it (resume keeps it).
+        std::fs::write(baseline_dirty_path(workspace), "pre.gd\n").expect("seed");
+        record_session_baseline(workspace).expect("second snapshot");
+        assert!(baseline_dirty(workspace).contains("pre.gd"), "an existing baseline is kept");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Porcelain output parses to its paths; a rename yields its destination.
+    #[test]
+    fn parse_porcelain_handles_edits_and_renames() {
+        let text = " M src/a.rs\n?? new.gd\nR  old.py -> src/new.py\n";
+        let paths = parse_porcelain(text);
+        assert_eq!(paths, vec!["src/a.rs", "new.gd", "src/new.py"]);
     }
 
     /// A deleted touched file drops from the change set, and record paths are never tracked.
