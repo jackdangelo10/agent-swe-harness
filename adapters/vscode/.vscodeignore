@@ -1,0 +1,12 @@
+# What to leave OUT of the packaged .vsix: only the built output, manifest, media and README ship.
+.vscode/**
+src/**
+**/*.ts
+**/*.map
+tsconfig.json
+.gitignore
+.vscodeignore
+install.sh
+node_modules/**
+*.vsix
+ai_workspace/**

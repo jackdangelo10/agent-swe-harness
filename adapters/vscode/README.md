@@ -7,12 +7,25 @@ reference links, laid out visually - with the symbol's own doc comment as the ex
 binary does all the analysis; the extension only runs it and draws the output - the JSON export is
 the seam (ADR 0006).
 
-## Prerequisites
+## Install (one command, all local)
 
-- The `swe-harness` binary on your `PATH` (or set `swe-harness.binary` in settings to its path).
-- Node.js and npm, to build the extension.
+From the repo, run:
 
-## Build and run
+```sh
+bash adapters/vscode/install.sh
+```
+
+It builds and installs the `swe-harness` binary (into `~/.cargo/bin`), builds the extension and
+packages `harness-atlas.vsix`, then installs that into VS Code. Nothing is published anywhere - the
+`.vsix` is a local file that never leaves your machine. Reload VS Code and run **Harness Atlas: Open
+Codebase Map**.
+
+Prerequisites: a Rust toolchain (`cargo`), Node.js + npm, and the `code` CLI on your `PATH` for the
+final install step (enable it from VS Code: Command Palette -> "Shell Command: Install 'code' command
+in PATH"). If `code` is missing, the script still builds the `.vsix` and prints the one line to
+install it by hand.
+
+## Run from source instead (no install)
 
 ```sh
 cd adapters/vscode
@@ -21,8 +34,8 @@ npm run compile
 ```
 
 Then open this folder in VS Code and press `F5` to launch an Extension Development Host. In that
-window, open your project folder and run the command palette entry **Harness Atlas: Open Codebase
-Map**.
+window, open your project folder and run **Harness Atlas: Open Codebase Map**. This needs the
+`swe-harness` binary on your `PATH` (or set `swe-harness.binary` in settings to its path).
 
 ## What it shows
 
@@ -48,5 +61,7 @@ burst collapses into one regeneration.
 
 ## Status
 
-Builds from source via `F5`, on-command, with live refresh on save. Not yet: esbuild bundling and
-marketplace packaging (needs a publisher id and a license).
+Install locally with `install.sh` or run from source via `F5`; live refresh on save. Private by
+design - not published to any marketplace. The `publisher` field in `package.json` is a local
+placeholder used only so the packager can build the `.vsix`; it is never uploaded. Not yet: esbuild
+bundling.

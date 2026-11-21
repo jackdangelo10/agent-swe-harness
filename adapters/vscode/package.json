@@ -1,8 +1,9 @@
 {
   "name": "swe-harness-atlas",
   "displayName": "Harness Atlas",
-  "description": "A spatial map of your codebase, generated from source by swe-harness graph.",
+  "description": "A reference explorer for your codebase, generated from source by swe-harness graph.",
   "version": "0.1.0",
+  "publisher": "local",
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -31,11 +32,14 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./"
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package --allow-missing-repository --out harness-atlas.vsix"
   },
   "devDependencies": {
     "@types/node": "20.14.0",
     "@types/vscode": "1.90.0",
+    "@vscode/vsce": "4.1.1",
     "typescript": "5.5.4"
   }
 }
