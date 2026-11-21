@@ -146,6 +146,13 @@ purpose = "A per-file check: a file whose name matches a test marker must live i
 invariants = ["only marker-matched files are subject to the policy", "a repo that colocates tests relaxes the markers"]
 
 [[concept]]
+name = "Walkthrough"
+kind = "record"
+location = "src/semantic/explain.rs"
+purpose = "An AI-authored prose explanation of a system (title + steps), each step citing real constructs. The harness validates the citations against the SemanticIndex; it does not write the prose - the ground-truth/AI-overlay seam of ADR 0006."
+invariants = ["every citation must resolve to a real construct in place", "a moved or missing citation fails validation", "prose is inference and is never validated as fact"]
+
+[[concept]]
 name = "SemanticIndex"
 kind = "subsystem"
 location = "src/semantic/"

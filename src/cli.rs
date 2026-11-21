@@ -45,6 +45,21 @@ pub enum Command {
     Baseline(BaselineArgs),
     /// Emit the semantic graph (constructs per file) of the scanned source, as JSON.
     Graph(GraphArgs),
+    /// Validate an AI walkthrough: check every citation resolves to a real construct.
+    Explain(ExplainArgs),
+}
+
+/// Arguments for `swe-harness explain`.
+#[derive(Debug, Args)]
+pub struct ExplainArgs {
+    /// The walkthrough JSON file to validate.
+    pub walkthrough: PathBuf,
+    /// Paths to scan for the semantic graph; defaults to the current directory.
+    #[arg(long = "scan", default_value = ".")]
+    pub paths: Vec<PathBuf>,
+    /// Path to the project config file.
+    #[arg(long, default_value = "harness.config.toml")]
+    pub config: PathBuf,
 }
 
 /// Arguments for `swe-harness graph`.

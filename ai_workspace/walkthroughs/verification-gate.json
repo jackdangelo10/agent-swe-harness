@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "title": "How the harness verifies a change",
+  "summary": "The live layer refuses to let a turn end until the change set has been judged and sealed. This walkthrough traces that path, from the Stop hook through the verdict record. Prose is AI inference; every citation is checked against the semantic graph by `swe-harness explain`.",
+  "steps": [
+    {
+      "heading": "The Stop hook gates the turn",
+      "prose": "When the agent tries to finish, the Stop hook runs. It refuses to release the turn unless a passing verdict has been sealed for the current change set, which is what forces verification to actually happen.",
+      "refs": [
+        { "file": "src/commands/hook.rs", "symbol": "stop", "line": 129 }
+      ]
+    },
+    {
+      "heading": "A verdict per principle, combined into a gate",
+      "prose": "Each engineering principle gets its own Verdict (pass, fail, or blocked). The per-principle verdicts combine into the overall Gate state, and the worst verdict wins.",
+      "refs": [
+        { "file": "src/commands/verify.rs", "symbol": "Verdict", "line": 28 },
+        { "file": "src/commands/verify.rs", "symbol": "PrincipleVerdict", "line": 50 },
+        { "file": "src/commands/verify.rs", "symbol": "Gate", "line": 75 }
+      ]
+    },
+    {
+      "heading": "Sealing the verdicts",
+      "prose": "A passing swarm seals its verdicts into a Record keyed to the change-set fingerprint. Once sealed, the Stop gate reads that record and lets the turn end.",
+      "refs": [
+        { "file": "src/commands/verify.rs", "symbol": "Record", "line": 61 }
+      ]
+    },
+    {
+      "heading": "What the deterministic checks contribute",
+      "prose": "Before the swarm, the deterministic checks run. The secrets check, for example, verifies sensitive patterns are gitignored and never tracked, so the swarm can skip the dimensions the checker already proved.",
+      "refs": [
+        { "file": "src/check/secrets.rs", "symbol": "secrets_check", "line": 16 }
+      ]
+    }
+  ]
+}

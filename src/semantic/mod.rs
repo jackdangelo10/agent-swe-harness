@@ -10,6 +10,7 @@ use crate::config::HarnessConfig;
 use crate::lang::Language;
 use crate::source::{self, SourceFile};
 
+pub mod explain;
 mod extract;
 mod graph;
 mod imports;

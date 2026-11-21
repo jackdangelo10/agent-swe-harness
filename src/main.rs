@@ -44,6 +44,7 @@ fn main() -> ExitCode {
         Command::Verify(args) => commands::verify::run(&args),
         Command::Baseline(args) => commands::baseline::run(&args),
         Command::Graph(args) => semantic::run(&args),
+        Command::Explain(args) => semantic::explain::run(&args),
     };
     // Report any error, then choose the exit code from the outcome.
     match outcome {
