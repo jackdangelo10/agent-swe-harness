@@ -149,7 +149,7 @@ pub struct VerifyArgs {
 }
 
 /// Subcommands under `swe-harness verify`.
-#[derive(Debug, Clone, Copy, Subcommand)]
+#[derive(Debug, Clone, Subcommand)]
 pub enum VerifyCommand {
     /// Print the fingerprint of the current uncommitted change set.
     Fingerprint,
@@ -162,6 +162,12 @@ pub enum VerifyCommand {
     /// Spawn the verification swarm itself (one headless agent per dimension) and seal an
     /// attested record, so verdicts are tool-produced rather than pasted.
     Run,
+    /// Verify a lane's incoming changes (`git diff HEAD...<ref>`) with the swarm and seal a lane
+    /// record keyed to its tip, so the merge gate admits it.
+    Lane {
+        /// The lane branch or ref to verify (for example `worktree-agent-abc`).
+        reference: String,
+    },
 }
 
 /// Arguments for `swe-harness init`.

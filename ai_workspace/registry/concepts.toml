@@ -165,3 +165,40 @@ kind = "type"
 location = "src/semantic/references.rs"
 purpose = "A resolved symbol-to-symbol reference edge (from_file/from_symbol uses to_file/to_symbol): the Cmd+click go-to-definition graph the spatial map navigates. Built by attributing each identifier use to its owning definition and resolving the name same-file, then imported-file, then globally-unique."
 invariants = ["name- and import-scoped, not scope-aware (a local name collision can still mis-resolve)", "a self-reference (name == owning definition) is never emitted", "only identifiers from tree-sitter nodes count, so comments and strings never create a reference"]
+
+# Verification swarm and the worktree merge gate (verify run / verify lane).
+
+[[concept]]
+name = "VerifyRun"
+kind = "process"
+location = "src/commands/verify/run.rs"
+purpose = "The harness-driven verification swarm: `verify run` spawns one headless `claude -p` agent per dimension over the change set (rubrics from rules/verify_dimensions.toml, fan-out sized by [verify]) and seals an attested record. The strict gate honors only attested records."
+invariants = ["each agent runs in an isolated empty Sandbox dir so it cannot touch the repo, ledger, or hooks", "any agent error fails the whole run - never a partial or fabricated pass", "attested is a plain bool: it raises the forgery bar but is not cryptographically tamper-proof (ADR 0009)"]
+
+[[concept]]
+name = "Sandbox"
+kind = "type"
+location = "src/commands/verify/agent.rs"
+purpose = "An isolated empty temp directory a verification agent runs in, removed on drop, so the spawned claude -p has no repository and no .claude hooks to reach."
+invariants = ["created fresh per verify run", "removed on Drop"]
+
+[[concept]]
+name = "LaneGate"
+kind = "process"
+location = "src/commands/verify/lane.rs"
+purpose = "The worktree merge gate: `verify lane <ref>` seals an attested record keyed to the lane tip SHA under verification/lanes/, and the PreToolUse hook denies `git merge <lane>` until a passing record for that exact tip exists."
+invariants = ["keyed to the tip SHA, so a rebase or amend forces re-verification", "gates only local-branch lanes, honoring a -C repo override", "reuses gate_from_record and the verify run swarm"]
+
+[[concept]]
+name = "VerifyConfig"
+kind = "config"
+location = "src/config/verify.rs"
+purpose = "The [verify] and [verify.models] block: fan-out thresholds, concurrency, agent cap, and per-dimension model overrides for verify run."
+invariants = ["every field has a default so the block may be omitted", "thresholds mirror the swe-verify skill"]
+
+[[concept]]
+name = "Dimension"
+kind = "type"
+location = "src/commands/verify/dimensions.rs"
+purpose = "One verification dimension loaded from rules/verify_dimensions.toml: id, rubric, model, may_block, and whether the deterministic check already confirms it. The shared rubric source for verify run and the skill."
+invariants = ["a deterministically-confirmed dimension is auto-passed only when check --changed is clean"]

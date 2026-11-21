@@ -17,10 +17,13 @@ use serde::{Deserialize, Serialize};
 use crate::cli::{VerifyArgs, VerifyCommand};
 use crate::config::HarnessConfig;
 
+mod agent;
 mod dimensions;
+mod lane;
 mod ledger;
 mod run;
 
+pub use lane::{merge_gate, seal_lane};
 pub use ledger::{changed_files, record_session_baseline, record_shell_changes, record_touched, touched_files};
 use ledger::{clear_ledger, fingerprint, CLEAN};
 
@@ -109,7 +112,7 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
     // The workspace directory anchors where the ledger and verdict records live.
     let config = HarnessConfig::load(&args.config)?;
     let workspace = config.workspace.dir.as_str();
-    match args.command {
+    match &args.command {
         VerifyCommand::Fingerprint => {
             // Print the current change-set fingerprint for the skill to key on.
             println!("{}", fingerprint(workspace));
@@ -129,7 +132,21 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
         }
         VerifyCommand::Seal => seal(workspace),
         VerifyCommand::Run => run::run(workspace, &config),
+        VerifyCommand::Lane { reference } => run::lane(workspace, &config, reference),
     }
+}
+
+/// The tip SHA of a ref only when it is a local branch (`refs/heads/<ref>`) in `repo`, else `None`.
+///
+/// Shared by `verify lane` (which requires the branch) and the merge gate (which skips a ref that
+/// is not a local branch), so both resolve a lane the same way.
+fn local_branch_sha(reference: &str, repo: &std::path::Path) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .current_dir(repo)
+        .args(["rev-parse", "--verify", "--quiet", &format!("refs/heads/{reference}")])
+        .output()
+        .ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 /// Read the gate reading for the current change set under `workspace`.
@@ -248,6 +265,25 @@ fn load_record(workspace: &str) -> Option<Record> {
 /// Seconds since the Unix epoch, or zero if the clock is before it.
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Run a git command in `dir`, for tests across the verify submodules.
+#[cfg(test)]
+pub(crate) fn git_in(dir: &std::path::Path, args: &[&str]) {
+    std::process::Command::new("git").current_dir(dir).args(args).output().expect("git");
+}
+
+/// Initialize a throwaway git repo at `dir` with one commit, for tests across the verify submodules.
+#[cfg(test)]
+pub(crate) fn init_test_repo(dir: &std::path::Path) {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).expect("mkdir");
+    git_in(dir, &["init", "-q"]);
+    git_in(dir, &["config", "user.email", "t@t.t"]);
+    git_in(dir, &["config", "user.name", "t"]);
+    std::fs::write(dir.join("f.txt"), "base").expect("write");
+    git_in(dir, &["add", "-A"]);
+    git_in(dir, &["commit", "-qm", "base"]);
 }
 
 #[cfg(test)]

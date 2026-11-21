@@ -381,6 +381,16 @@ impl HarnessConfig {
     pub fn baseline_path(&self) -> PathBuf {
         self.base_dir.join(&self.baseline.path)
     }
+
+    /// The git worktree root to run repo commands in: the config's base dir, or the cwd when it was
+    /// not anchored to a worktree.
+    pub fn repo_root(&self) -> &Path {
+        if self.base_dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            self.base_dir.as_path()
+        }
+    }
 }
 
 /// Resolve a config path to the file to read and the directory to anchor relative paths against.
@@ -462,5 +472,14 @@ mod tests {
         config.base_dir = PathBuf::from("/repo/root");
         config.baseline.path = "/abs/baseline".to_string();
         assert_eq!(config.baseline_path(), PathBuf::from("/abs/baseline"));
+    }
+
+    /// repo_root is the cwd when base_dir is unset, and the worktree root once anchored.
+    #[test]
+    fn repo_root_defaults_to_cwd_then_base_dir() {
+        let mut config = HarnessConfig::default();
+        assert_eq!(config.repo_root(), Path::new("."));
+        config.base_dir = PathBuf::from("/repo/root");
+        assert_eq!(config.repo_root(), Path::new("/repo/root"));
     }
 }

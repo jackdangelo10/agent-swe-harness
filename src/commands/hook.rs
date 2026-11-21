@@ -50,15 +50,13 @@ fn post_bash(config: &HarnessConfig) -> Result<bool> {
     Ok(true)
 }
 
-/// PreToolUse: apply the command guard to a shell command before it runs.
+/// PreToolUse: gate a shell command before it runs.
 ///
-/// With no guard rules the command is allowed untouched. Otherwise the first matching rule
-/// denies or asks via a `permissionDecision`, with its reason shown to the agent.
+/// First the built-in merge gate denies merging a lane that has no passing verified record (this
+/// applies even with no project guard rules). Then, if the repo configures guard rules, the first
+/// matching rule denies or asks via a `permissionDecision`, with its reason shown to the agent;
+/// with no merge match and no guard rules, the command runs untouched.
 fn pre_tool_use(config: &HarnessConfig) -> Result<bool> {
-    // Nothing to guard when the repo configures no rules.
-    if config.guard.rule.is_empty() {
-        return Ok(true);
-    }
     let payload = read_stdin();
     let value: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
     // Only shell commands carry a command string to guard.
@@ -66,12 +64,30 @@ fn pre_tool_use(config: &HarnessConfig) -> Result<bool> {
         Some(command) => command,
         None => return Ok(true),
     };
+    // Built-in merge gate: a lane must have a passing attested record before it merges into main.
+    if let Some(reason) = merge_decision(command, config) {
+        emit_permission("deny", &reason);
+        return Ok(true);
+    }
+    // Project guard rules are optional; with none, nothing further to check.
+    if config.guard.rule.is_empty() {
+        return Ok(true);
+    }
     match guard::evaluate(command, &config.guard) {
         Decision::Allow => {}
         Decision::Deny(reason) => emit_permission("deny", &reason),
         Decision::Ask(reason) => emit_permission("ask", &reason),
     }
     Ok(true)
+}
+
+/// The merge-gate denial for `command` under `config`, or `None` to allow it.
+///
+/// The lane resolves in the repo root (the worktree the hook runs in, the config's base dir)
+/// unless the command gives its own `-C` directory. Split from the hook's stdin handling so the
+/// gate wiring is testable.
+fn merge_decision(command: &str, config: &HarnessConfig) -> Option<String> {
+    verify::merge_gate(command, &config.workspace.dir, config.repo_root())
 }
 
 /// Print a PreToolUse `permissionDecision` with its reason.
@@ -230,4 +246,26 @@ fn emit_context(event: &str, context: &str) {
         }
     });
     println!("{output}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::verify::{git_in, init_test_repo};
+
+    /// The merge decision denies an unverified local lane and leaves a non-merge alone, resolving
+    /// the lane in the config's base dir.
+    #[test]
+    fn merge_decision_gates_lanes_in_base_dir() {
+        let repo = std::env::temp_dir().join(format!("swe-harness-hook-{}", std::process::id()));
+        init_test_repo(&repo);
+        git_in(&repo, &["branch", "lane"]);
+        let mut config = HarnessConfig::default();
+        config.base_dir = repo.clone();
+        config.workspace.dir = repo.join("ai_workspace").to_string_lossy().to_string();
+        // An unverified local lane is denied; a non-merge command is not gated.
+        assert!(merge_decision("git merge --ff-only lane", &config).is_some());
+        assert!(merge_decision("ls -la", &config).is_none());
+        let _ = std::fs::remove_dir_all(&repo);
+    }
 }
