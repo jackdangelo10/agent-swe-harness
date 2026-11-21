@@ -36,10 +36,13 @@ is absent): `small_change_files = 2`, `small_change_lines = 40`, `large_change_f
 model overrides (default `abstraction=opus`, `reuse/extensibility/registry=sonnet`, the rest
 `haiku`).
 
-Then run the deterministic checker once — it is free and already proves the mechanical rules:
+Then run the deterministic checker once — it is free and already proves the mechanical rules.
+Scope it to the change with `--changed` so pre-existing violations elsewhere in the repo do not
+mask a clean change set (the whole repo is still evaluated for cross-file context; only findings
+in the changed files are reported):
 
 ```
-swe-harness check .
+swe-harness check --changed
 ```
 
 Measure the change from `git diff HEAD --stat -- <changed files>` (file count and line count),
