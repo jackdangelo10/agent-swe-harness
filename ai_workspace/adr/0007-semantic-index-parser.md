@@ -1,8 +1,10 @@
 # ADR 0007: Parser substrate for the semantic index - tree-sitter
 
 Date: 2026-11-20
-Status: Accepted (follow-up to ADR 0006, which deferred this choice). Versions to be pinned and
-re-verified at integration per the deps-currency rule.
+Status: Accepted (follow-up to ADR 0006, which deferred this choice). The three priority grammars
+landed with this ADR; extended 2026-11-21 to TypeScript/JavaScript (`tree-sitter-typescript` 0.23.2,
+TSX language for the whole TS/JS family) and Go (`tree-sitter-go` 0.25.0), so the index now covers
+five languages - all ABI-verified against core 0.27.2 by the parse smoke test.
 
 ## Context
 

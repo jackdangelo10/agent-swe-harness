@@ -1,8 +1,9 @@
 //! Check: errors must not be silently swallowed.
 //!
-//! Conservative, high-precision heuristics per language: a Python `except` whose only body
-//! is `pass`, and an empty `catch { }` in TypeScript or JavaScript. Anything less clear is
-//! left alone, since this is a blocking rule and a false positive would reject a commit.
+//! Conservative, high-precision heuristics per language: a Python `except` whose only body is
+//! `pass`, an empty `catch { }` in TypeScript or JavaScript, and a Go `if err != nil { }` whose
+//! body is empty (the error is checked, then nothing is done). Anything less clear is left alone,
+//! since this is a blocking rule and a false positive would reject a commit.
 
 use crate::check::RawFinding;
 use crate::lang::Language;
@@ -12,6 +13,7 @@ pub fn check(content: &str, language: Option<Language>) -> Vec<RawFinding> {
     match language {
         Some(Language::Python) => python_swallows(content),
         Some(Language::TypeScript) => empty_catches(content),
+        Some(Language::Go) => go_swallows(content),
         _ => Vec::new(),
     }
 }
@@ -82,11 +84,59 @@ fn empty_catch_at(content: &str, bytes: &[u8], after: usize) -> bool {
         return false;
     }
     // The body is empty when the first non-whitespace after `{` is `}`.
+    brace_body_is_empty(bytes, brace)
+}
+
+/// Whether the block opened by the `{` at `brace` has a whitespace-only body (`{ }`).
+fn brace_body_is_empty(bytes: &[u8], brace: usize) -> bool {
     let mut cursor = brace + 1;
     while cursor < bytes.len() && (bytes[cursor] as char).is_whitespace() {
         cursor += 1;
     }
     cursor < bytes.len() && bytes[cursor] == b'}'
+}
+
+/// Flag a Go `if err != nil { }` whose body is empty: the error is checked, then discarded.
+fn go_swallows(content: &str) -> Vec<RawFinding> {
+    let bytes = content.as_bytes();
+    let mut findings = Vec::new();
+    let mut search_from = 0;
+    // Scan each `!= nil` that is the condition of an `if` opening an empty block.
+    while let Some(relative) = content[search_from..].find("!= nil") {
+        let index = search_from + relative;
+        let after = index + "!= nil".len();
+        if on_if_line(content, index) && empty_block_at(content, bytes, after) {
+            let line = content[..index].bytes().filter(|&byte| byte == b'\n').count() + 1;
+            findings.push(RawFinding {
+                rule_id: "swallowed_errors",
+                line: Some(line),
+                message: "empty error check swallows the error".to_string(),
+            });
+        }
+        search_from = after;
+    }
+    findings
+}
+
+/// Whether an empty block (`{ }`) opens right after `pos`, separated only by whitespace.
+///
+/// Requiring only whitespace before the brace keeps a compound condition like `if err != nil && x`
+/// from matching - only a bare `if err != nil { }` is flagged.
+fn empty_block_at(content: &str, bytes: &[u8], pos: usize) -> bool {
+    let brace = match content[pos..].find('{') {
+        Some(relative) => pos + relative,
+        None => return false,
+    };
+    if !content[pos..brace].trim().is_empty() {
+        return false;
+    }
+    brace_body_is_empty(bytes, brace)
+}
+
+/// Whether the `!= nil` at `index` sits on a line whose statement is an `if`.
+fn on_if_line(content: &str, index: usize) -> bool {
+    let line_start = content[..index].rfind('\n').map(|newline| newline + 1).unwrap_or(0);
+    content[line_start..index].trim_start().starts_with("if ")
 }
 
 /// Whether `byte` is part of an identifier (so `catch` inside one is not the keyword).
@@ -104,6 +154,19 @@ mod tests {
         let content = "try:\n    work()\nexcept Exception:\n    pass\n";
         let findings = check(content, Some(Language::Python));
         assert_eq!(findings.len(), 1);
+    }
+
+    #[test]
+    fn flags_go_empty_err_check() {
+        // An `if err != nil { }` with an empty body swallows the error.
+        let swallow = check("func f() {\n    if err != nil {\n    }\n}\n", Some(Language::Go));
+        assert_eq!(swallow.len(), 1);
+        // A handled error (non-empty body) is fine.
+        let handled = check("func f() {\n    if err != nil {\n        return err\n    }\n}\n", Some(Language::Go));
+        assert!(handled.is_empty());
+        // A compound condition is not the bare pattern, so it is left alone (high precision).
+        let compound = check("func f() {\n    if err != nil && retry {\n    }\n}\n", Some(Language::Go));
+        assert!(compound.is_empty());
     }
 
     #[test]
