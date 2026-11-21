@@ -158,6 +158,11 @@ fn gate_from_record(record: Option<&Record>, current: &str) -> Gate {
     if record.fingerprint != current {
         return Gate::Missing;
     }
+    // Strict gate: only a harness-produced (attested) record counts, so a pasted manual seal does
+    // not satisfy it - the verdicts must come from `verify run`.
+    if !record.attested {
+        return Gate::Missing;
+    }
     // The sealed verdict maps one-to-one onto the gate.
     match record.verdict {
         Verdict::Pass => Gate::Pass,
@@ -321,9 +326,17 @@ mod tests {
         assert_eq!(gate_from_record(None, "abc"), Gate::Missing);
         // A record for a different fingerprint is stale, so Missing.
         assert_eq!(gate_from_record(Some(&record("old", Verdict::Pass)), "new"), Gate::Missing);
-        // A matching record maps its verdict onto the gate.
+        // A matching, attested record maps its verdict onto the gate.
         assert_eq!(gate_from_record(Some(&record("abc", Verdict::Pass)), "abc"), Gate::Pass);
         assert_eq!(gate_from_record(Some(&record("abc", Verdict::Fail)), "abc"), Gate::Fail);
         assert_eq!(gate_from_record(Some(&record("abc", Verdict::Blocked)), "abc"), Gate::Blocked);
+    }
+
+    /// A matching record that is not attested (a manual paste) does not satisfy the strict gate.
+    #[test]
+    fn gate_requires_attestation() {
+        let mut unattested = record("abc", Verdict::Pass);
+        unattested.attested = false;
+        assert_eq!(gate_from_record(Some(&unattested), "abc"), Gate::Missing);
     }
 }
