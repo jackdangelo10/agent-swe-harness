@@ -109,6 +109,9 @@ pub fn run(args: &InitArgs) -> Result<bool> {
     println!("  - ensure 'swe-harness' is on PATH (install it with: cargo install --git <repo-url>)");
     println!("  - open the repo in Claude Code, trust the workspace, and run /hooks to confirm");
     println!("  - run 'swe-harness check .' for the gate, 'swe-harness score .' for metrics");
+    println!("  - set [files] include and the rule tiers in harness.config.toml FIRST, then run");
+    println!("    'swe-harness baseline update' to grandfather existing code (so generated files");
+    println!("    are not frozen in before you have configured what to scan)");
     Ok(true)
 }
 
