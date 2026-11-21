@@ -104,6 +104,16 @@ allow_transient_outside = false
 # reports the hits the harness does NOT also report, so you can confirm coverage before
 # retiring the script. It exits non-zero while any gap remains.
 
+[secrets]
+# Secret hygiene (whole-repo, runs on `check`): every `patterns` glob must be covered by
+# .gitignore, and no git-tracked file may match one. `tier` is block (default), flag, or off.
+# `allow` exempts files from the tracked-file check (committed example/template env files).
+# Defaults cover the .env family, common private keys, and credential files; override to extend
+# or relax. Coverage is a .gitignore heuristic (globs, not git's full ignore engine).
+# tier     = "block"
+# patterns = [".env", ".env.*", "*.pem", "*.key", "id_rsa", "credentials.json"]
+# allow    = [".env.example", ".env.sample"]
+
 [baseline]
 # The ratchet: per-rule, per-file counts of grandfathered hits that may only shrink.
 # Committed. Run 'swe-harness baseline update' to freeze today's hits on adoption, and
@@ -246,6 +256,7 @@ skip_deterministically_confirmed = true
 # Model per dimension. Spend tokens in proportion to judgment: mechanical
 # dimensions on haiku, reasoning on sonnet, the hardest abstraction call on opus.
 abstraction = "opus"
+intent = "sonnet"       # code that compiles and passes but is probably not what was meant
 reuse = "sonnet"
 extensibility = "sonnet"
 registry = "sonnet"

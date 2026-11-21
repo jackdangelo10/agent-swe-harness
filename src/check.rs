@@ -15,6 +15,7 @@ pub mod imports;
 pub mod module_blurb;
 pub mod pragma;
 pub mod project;
+pub mod secrets;
 pub mod swallowed_errors;
 pub mod workspace;
 
@@ -194,6 +195,8 @@ pub fn evaluate_raw(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleS
     // scripts whose output becomes findings. Kept out of the per-file (edit-time) path.
     findings.extend(project::structure_check(&walk.dirs, config));
 
+    // Whole-repo secret hygiene: sensitive patterns must be gitignored and never tracked.
+    findings.extend(secrets::secrets_check(config));
 
     // Tally the findings into the report.
     let blocking = findings.iter().filter(|finding| finding.blocking).count();

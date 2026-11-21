@@ -16,3 +16,21 @@
 ai_workspace/scratch/
 ai_workspace/history/
 ai_workspace/verification/
+
+# Secrets and credentials (enforced by the harness `[secrets]` check)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.p8
+*.keystore
+*.jks
+*.pkcs12
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+credentials.json

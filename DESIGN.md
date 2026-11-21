@@ -111,7 +111,7 @@ realized with three hooks plus one skill (`adapters/claude-code/`), all driven b
   turn while the change set is **unverified** or **failed**, telling it to run the swarm; a
   sealed-passing record, a clean tree, or an ambiguity awaiting the user release it.
 - **`swe-verify` skill** — the swarm. When the Stop gate blocks, Claude fans out **one
-  dedicated verification agent per engineering principle** (reuse, abstraction, structure,
+  dedicated verification agent per engineering principle** (reuse, abstraction, intent, structure,
   typing, comments, errors, naming, tests, deps, extensibility, registry, docs-sync). Each
   agent judges the change and returns a `pass` / `fail` / `blocked` verdict with evidence.
   `fail` sends Claude back to fix; `blocked` (abstraction ambiguity) is forwarded to the
@@ -324,7 +324,7 @@ is the PreToolUse command guard (§3.4); and the **`[[check.*]]`** project check
 express its own checker in config, each with its own tier: `ban` (a banned regex, scoped by
 globs, exemptions, and line part: comment/code/string), `path_rule` (allowed only in folders),
 `structure` (required files and headings per folder), and `script` (an escape-hatch whose
-`path:line` output becomes findings). `check --parity <cmd>` confirms the harness matches the
+`path:line` output becomes findings). `[secrets]` requires sensitive patterns be gitignored and never tracked. `check --parity <cmd>` confirms the harness matches the
 script it replaces before you retire it.
 
 ---

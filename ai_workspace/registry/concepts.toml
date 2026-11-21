@@ -130,3 +130,10 @@ kind = "process"
 location = "adapters/claude-code/skills/swe-verify/SKILL.md"
 purpose = "Fans out one dedicated verification agent per engineering principle to judge a change, each on a cost-appropriate model, then seals the verdicts into the VerificationGate."
 invariants = ["one agent per principle", "mechanical dimensions run cheap, judgment dimensions escalate", "abstraction ambiguity is forwarded to the user, never guessed"]
+
+[[concept]]
+name = "SecretsPolicy"
+kind = "config"
+location = "src/check/secrets.rs"
+purpose = "A whole-repo hygiene check: sensitive filename patterns must be covered by .gitignore and never git-tracked, at a configurable tier."
+invariants = ["coverage is a .gitignore glob heuristic, not git's full ignore engine", "the tracked-file check skips (does not fail) when git is unavailable"]

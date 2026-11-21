@@ -60,7 +60,8 @@ Two rules cut the cost further, always:
   re-judging them; in the single-agent and clustered cases, fold only a one-line confirmation
   into the agent's rubric. Spend agents on the judgment dimensions the checker cannot decide:
   `abstraction`, `typing` (depth/escape-hatches), `naming` (intent), `tests`, `deps`,
-  `extensibility`, `registry`, `docs_sync`.
+  `extensibility`, `registry`, `docs_sync`, and `intent` (code that works but is probably not
+  what was meant). `intent` is never deterministically confirmed, so it is never skipped.
 - **Never exceed `concurrency` agents at once**, nor `max_agents` total. If the fan-out is
   larger than `concurrency`, run it in waves.
 
@@ -84,6 +85,7 @@ and have it return one JSON object per dimension. Each agent returns ONLY strict
 | id | default model | what the agent judges |
 |----|-------|-----------------------|
 | `abstraction` | `opus` | The right abstraction; not over- or under-engineered. May return `blocked`. |
+| `intent` | `sonnet` | Code that compiles and passes but is probably not what was intended: swapped args, inverted or always-true conditions, copy-paste leftovers, the wrong variable, off-by-one, an error message that does not match its failure. |
 | `reuse` | `sonnet` | Law of 3 / no duplicated logic; an existing shape reused where one fits. |
 | `extensibility` | `sonnet` | Architectural choices weighed for scale and recorded as an ADR. |
 | `registry` | `sonnet` | New concepts checked against `ai_workspace/registry/concepts.toml`; near-matches forwarded. |
