@@ -51,7 +51,7 @@ pub fn check(content: &str, language: Option<Language>, path: &str) -> Vec<RawFi
 
 /// Whether `path` names a test file for `language`, whose functions are exempt wholesale.
 fn is_test_file(path: &str, language: Language) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     match language {
         Language::Go => name.ends_with("_test.go"),
         Language::TypeScript => name.contains(".test.") || name.contains(".spec."),
