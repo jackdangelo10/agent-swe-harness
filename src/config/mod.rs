@@ -13,8 +13,10 @@ use serde::Deserialize;
 use crate::rules::Tier;
 
 pub(crate) mod policy;
+mod verify;
 
 pub use policy::{SecretsConfig, TestsConfig};
+pub use verify::VerifyConfig;
 
 /// Per-project configuration: active languages, workspace settings, and rule overrides.
 #[derive(Debug, Default, Deserialize)]
@@ -54,6 +56,9 @@ pub struct HarnessConfig {
     /// Test-layout policy: where test files of each kind must live.
     #[serde(default)]
     pub tests: TestsConfig,
+    /// Verification-swarm settings: how `verify run` sizes the fan-out and picks per-dimension models.
+    #[serde(default)]
+    pub verify: VerifyConfig,
     /// The directory the config was found in; relative paths (like the baseline) resolve here.
     /// Set during `load` to the git worktree root when the config is anchored there; empty = cwd.
     #[serde(skip)]

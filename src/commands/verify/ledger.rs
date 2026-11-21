@@ -121,6 +121,18 @@ fn is_source(path: &str) -> bool {
     Language::from_path(Path::new(path)).is_some()
 }
 
+/// Every file touched this session that still exists, source or not.
+///
+/// Unlike `changed_files` (the source-only gate scope), this is the full set the agents should
+/// judge, so an accompanying ADR, brief, or config change is in the diff alongside the code.
+pub fn touched_files(workspace: &str) -> Vec<String> {
+    let mut files: Vec<String> =
+        read_ledger(workspace).into_iter().filter(|path| Path::new(path).exists()).collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
 /// The path to the session's pre-existing-dirty snapshot under the workspace.
 fn baseline_dirty_path(workspace: &str) -> PathBuf {
     PathBuf::from(workspace).join("verification").join("baseline_dirty.txt")

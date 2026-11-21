@@ -17,9 +17,11 @@ use serde::{Deserialize, Serialize};
 use crate::cli::{VerifyArgs, VerifyCommand};
 use crate::config::HarnessConfig;
 
+mod dimensions;
 mod ledger;
+mod run;
 
-pub use ledger::{changed_files, record_session_baseline, record_shell_changes, record_touched};
+pub use ledger::{changed_files, record_session_baseline, record_shell_changes, record_touched, touched_files};
 use ledger::{clear_ledger, fingerprint, CLEAN};
 
 /// The judgment a verification agent, or the gate, assigns to a principle or a change.
@@ -65,6 +67,10 @@ pub struct Record {
     pub verdict: Verdict,
     /// Seconds since the Unix epoch when the record was sealed.
     pub sealed_at: u64,
+    /// Whether the harness produced these verdicts itself (`verify run`) rather than accepting a
+    /// manual paste. The strict gate honors only an attested record.
+    #[serde(default)]
+    pub attested: bool,
     /// Every principle's verdict, as an array of tables in the record file.
     #[serde(default, rename = "principle")]
     pub principles: Vec<PrincipleVerdict>,
@@ -122,6 +128,7 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
             Ok(true)
         }
         VerifyCommand::Seal => seal(workspace),
+        VerifyCommand::Run => run::run(workspace, &config),
     }
 }
 
@@ -170,10 +177,15 @@ fn seal(workspace: &str) -> Result<bool> {
         .context("reading verdicts from stdin")?;
     let principles: Vec<PrincipleVerdict> =
         serde_json::from_str(&input).context("parsing verdict JSON array")?;
-    // Seal the verdicts into a record and report the overall verdict.
-    let verdict = seal_verdicts(workspace, &principles)?;
+    // A manual paste is not attested: the strict gate will not honor it.
+    let verdict = seal_verdicts(workspace, &principles, false)?;
     println!("sealed: {}", verdict.label());
     Ok(verdict == Verdict::Pass)
+}
+
+/// Seal verdicts the harness produced itself into an attested record, for `verify run`.
+pub fn seal_attested(workspace: &str, principles: &[PrincipleVerdict]) -> Result<Verdict> {
+    seal_verdicts(workspace, principles, true)
 }
 
 /// Seal the given verdicts into a record, clearing the ledger on a pass.
@@ -181,13 +193,14 @@ fn seal(workspace: &str) -> Result<bool> {
 /// A passing verdict retires the touched files, so the next edits start a fresh change set;
 /// a fail or blocked keeps the ledger, so the fix (or the user's decision) must be
 /// re-verified. Split from `seal` so the record-and-clear policy is testable without stdin.
-fn seal_verdicts(workspace: &str, principles: &[PrincipleVerdict]) -> Result<Verdict> {
+fn seal_verdicts(workspace: &str, principles: &[PrincipleVerdict], attested: bool) -> Result<Verdict> {
     // The overall verdict is the worst of the per-principle verdicts.
     let verdict = worst_verdict(principles);
     let record = Record {
         fingerprint: fingerprint(workspace),
         verdict,
         sealed_at: now(),
+        attested,
         principles: principles.to_vec(),
     };
     // Write the record under the workspace, creating the directory as needed.
@@ -243,7 +256,7 @@ mod tests {
 
     /// A sealed-record fixture at `fingerprint` with the given overall verdict.
     fn record(fingerprint: &str, verdict: Verdict) -> Record {
-        Record { fingerprint: fingerprint.to_string(), verdict, sealed_at: 0, principles: Vec::new() }
+        Record { fingerprint: fingerprint.to_string(), verdict, sealed_at: 0, attested: true, principles: Vec::new() }
     }
 
     /// A unique, freshly created temp directory for a test.
@@ -265,11 +278,26 @@ mod tests {
         std::fs::write(&file, "x").expect("write");
         record_touched(workspace, file.to_str().unwrap()).expect("record");
         // A failing seal keeps the ledger.
-        seal_verdicts(workspace, &[verdict("a", Verdict::Fail)]).expect("seal fail");
+        seal_verdicts(workspace, &[verdict("a", Verdict::Fail)], true).expect("seal fail");
         assert_eq!(changed_files(workspace).len(), 1, "fail keeps the ledger");
         // A passing seal clears it.
-        seal_verdicts(workspace, &[verdict("a", Verdict::Pass)]).expect("seal pass");
+        seal_verdicts(workspace, &[verdict("a", Verdict::Pass)], true).expect("seal pass");
         assert!(changed_files(workspace).is_empty(), "pass clears the ledger");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A manual seal is unattested; `seal_attested` (what `verify run` uses) marks it attested.
+    #[test]
+    fn attestation_marks_the_record_source() {
+        let root = temp_dir("attest");
+        let workspace = root.join("ai_workspace");
+        let workspace = workspace.to_str().unwrap();
+        // A manual seal records attested = false.
+        seal_verdicts(workspace, &[verdict("a", Verdict::Pass)], false).expect("manual seal");
+        assert!(!load_record(workspace).expect("record").attested, "a manual seal is not attested");
+        // The harness path records attested = true.
+        seal_attested(workspace, &[verdict("a", Verdict::Pass)]).expect("attested seal");
+        assert!(load_record(workspace).expect("record").attested, "verify run's seal is attested");
         let _ = std::fs::remove_dir_all(&root);
     }
 

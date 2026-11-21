@@ -159,6 +159,9 @@ pub enum VerifyCommand {
     Status,
     /// Read per-principle verdicts as JSON on stdin and seal a verdict record.
     Seal,
+    /// Spawn the verification swarm itself (one headless agent per dimension) and seal an
+    /// attested record, so verdicts are tool-produced rather than pasted.
+    Run,
 }
 
 /// Arguments for `swe-harness init`.

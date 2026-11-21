@@ -1,0 +1,116 @@
+# rules/verify_dimensions.toml
+#
+# The verification dimensions: the single source of truth for the per-principle rubrics the
+# verification swarm judges. Both `swe-harness verify run` (which spawns one headless-Claude
+# agent per dimension) and the swe-verify skill read these, so the rubric text never drifts
+# between the two paths.
+#
+# Fields per dimension:
+#   id                           stable key; also the verdict id the agent returns
+#   model                        canonical default model; [verify.models] in harness.config
+#                                overrides it per project
+#   may_block                    whether the dimension may return "blocked" (a user-call
+#                                ambiguity) rather than only pass/fail; abstraction only
+#   deterministically_confirmed  the deterministic `swe-harness check` already proves this, so
+#                                `verify run` skips it (auto-pass) when check passes clean
+#   rubric                       what the agent judges, sent with the diff
+
+schema = 1
+
+[[dimension]]
+id = "abstraction"
+model = "opus"
+may_block = true
+deterministically_confirmed = false
+rubric = "The right abstraction: not over- or under-engineered, reusing an existing shape where one fits. Return \"blocked\" only for a genuine design fork that is the user's call, not yours."
+
+[[dimension]]
+id = "intent"
+model = "sonnet"
+may_block = false
+deterministically_confirmed = false
+rubric = "Code that compiles and passes but is probably not what was intended: swapped args, inverted or always-true conditions, copy-paste leftovers, the wrong variable, off-by-one, an error message that does not match its failure."
+
+[[dimension]]
+id = "reuse"
+model = "sonnet"
+may_block = false
+deterministically_confirmed = true
+rubric = "Law of 3 / no duplicated logic; an existing shape reused where one fits."
+
+[[dimension]]
+id = "extensibility"
+model = "sonnet"
+may_block = false
+deterministically_confirmed = false
+rubric = "Architectural choices weighed for scale and recorded as an ADR when warranted. A trivial, local change warrants none."
+
+[[dimension]]
+id = "registry"
+model = "sonnet"
+may_block = false
+deterministically_confirmed = false
+rubric = "New concepts checked against ai_workspace/registry/concepts.toml; a near-match forwarded to the user rather than guessed. No new type or paradigm means nothing to record."
+
+[[dimension]]
+id = "structure"
+model = "haiku"
+may_block = false
+deterministically_confirmed = true
+rubric = "Feature-based organization; nesting before a folder sprawls."
+
+[[dimension]]
+id = "file_size"
+model = "haiku"
+may_block = false
+deterministically_confirmed = true
+rubric = "Files within the limit; a long file split by feature, not dumped into one."
+
+[[dimension]]
+id = "typing"
+model = "haiku"
+may_block = false
+deterministically_confirmed = false
+rubric = "Strong typing everywhere the language allows; no any / Any / interface{} escape hatches."
+
+[[dimension]]
+id = "comments"
+model = "haiku"
+may_block = false
+deterministically_confirmed = true
+rubric = "Module blurb, per-function/class docs, procedural body comments; no emojis, no prose."
+
+[[dimension]]
+id = "errors"
+model = "haiku"
+may_block = false
+deterministically_confirmed = true
+rubric = "No swallowed errors; every error handled or propagated, never a bare except, empty catch, or discarded error return."
+
+[[dimension]]
+id = "naming"
+model = "haiku"
+may_block = false
+deterministically_confirmed = false
+rubric = "A file with one dominant class/type is named after it; feature-named files (a Python module, a GDScript file without class_name) need only a name that reveals the feature. Symbol names reveal intent."
+
+[[dimension]]
+id = "tests"
+model = "haiku"
+may_block = false
+deterministically_confirmed = false
+rubric = "New non-trivial logic ships with colocated tests that exercise its branches."
+
+[[dimension]]
+id = "deps"
+model = "haiku"
+may_block = false
+deterministically_confirmed = false
+rubric = "Any new or upgraded dependency was version-checked against the network, not model memory. No new dependency means nothing to check."
+
+[[dimension]]
+id = "docs_sync"
+model = "haiku"
+may_block = false
+deterministically_confirmed = false
+rubric = "Docs and module blurbs updated to match the changed behavior; no stale doc left asserting an old contract."
