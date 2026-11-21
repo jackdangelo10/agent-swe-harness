@@ -1,7 +1,9 @@
-//! Import-edge extraction: resolve each file's imports to the repo files they reference, giving
-//! the semantic graph its edges. Handles Rust `mod`, Python `import`/`from`, and GDScript
-//! `preload`/`load`/`extends`. An edge is emitted only when its target is a file present in the
-//! scan, so the graph never invents a dependency.
+//! Import-edge extraction: resolve each file's imports to the repo files they reference, giving the
+//! semantic graph its edges. Handles Rust `mod`, Python `import`/`from`, GDScript
+//! `preload`/`load`/`extends`, TypeScript/JavaScript `import`/`export`/`require` of relative paths,
+//! and Go `import` (to every file of the imported package, since Go imports are package-scoped). An
+//! edge is emitted only when its target is a file present in the scan, so the graph never invents a
+//! dependency.
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,6 +14,9 @@ use crate::source::SourceFile;
 
 use super::graph::Edge;
 use super::tree_sitter_language;
+
+mod resolve;
+use resolve::{go_package_files, go_up, join, parent_dir, resolve_py_abs, resolve_py_exact, resolve_res, resolve_rust_mod, resolve_ts, unquote};
 
 /// The set of normalized repo file paths an import may resolve to.
 pub type FileIndex = HashSet<String>;
@@ -44,7 +49,8 @@ pub fn import_edges(file: &SourceFile, from: &str, index: &FileIndex, names: &Sy
         Language::Rust => rust_edges(tree.root_node(), source, from, index, &mut out),
         Language::Python => python_edges(tree.root_node(), source, from, index, &mut out),
         Language::GdScript => gdscript_edges(tree.root_node(), source, from, index, &mut out),
-        _ => {}
+        Language::TypeScript => ts_edges(tree.root_node(), source, from, index, &mut out),
+        Language::Go => go_edges(tree.root_node(), source, from, index, &mut out),
     }
     annotate_symbols(&mut out, tree.root_node(), source, from, names);
     out
@@ -194,46 +200,48 @@ fn gdscript_edges(node: Node, source: &[u8], from: &str, index: &FileIndex, out:
     });
 }
 
-/// Resolve a Rust `mod name;` in the importer to the module file that holds it, if present.
-///
-/// A module owner (`lib.rs`/`main.rs`/`mod.rs`) holds its submodules as siblings; any other file
-/// holds them in a directory named after it. Rust allows only one of these, so the base directory
-/// is chosen by ownership, not merged - a sibling `name.rs` is not a submodule of a non-owner file.
-fn resolve_rust_mod(from: &str, name: &str, index: &FileIndex) -> Option<String> {
-    let dir = parent_dir(from);
-    let stem = file_stem(from);
-    let base = if matches!(stem, "lib" | "main" | "mod") { dir.to_string() } else { join(dir, stem) };
-    [join(&base, &format!("{name}.rs")), join(&base, &format!("{name}/mod.rs"))]
-        .into_iter()
-        .find(|candidate| index.contains(candidate))
-}
-
-/// Resolve an absolute Python module path ("a/b") to a file anywhere in the scan, if present.
-fn resolve_py_abs(index: &FileIndex, module_path: &str) -> Option<String> {
-    for suffix in [format!("{module_path}.py"), format!("{module_path}/__init__.py")] {
-        // Several files may match the suffix; pick the lexicographically smallest for a
-        // deterministic result, since HashSet iteration order is not stable.
-        if let Some(hit) = index.iter().filter(|path| **path == suffix || path.ends_with(&format!("/{suffix}"))).min() {
-            return Some(hit.clone());
+/// TypeScript/JavaScript: `import`/`export ... from "./x"` and `require("./x")` of a relative path
+/// reference a script file; a bare (package) specifier is external and yields no edge.
+fn ts_edges(node: Node, source: &[u8], from: &str, index: &FileIndex, out: &mut Vec<Edge>) {
+    for_each(node, &mut |current| match current.kind() {
+        "import_statement" | "export_statement" => {
+            if let Some(spec) = field_text(current, "source", source) {
+                if let Some(target) = resolve_ts(from, unquote(spec), index) {
+                    push(out, from, &target, "import");
+                }
+            }
         }
-    }
-    None
+        "call_expression" => {
+            let is_require = current.child_by_field_name("function").is_some_and(|callee| callee.kind() == "identifier" && text(callee, source) == "require");
+            if is_require {
+                if let Some(args) = current.child_by_field_name("arguments") {
+                    if let Some(string) = named_child_of_kind(args, "string") {
+                        if let Some(target) = resolve_ts(from, unquote(text(string, source)), index) {
+                            push(out, from, &target, "import");
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    });
 }
 
-/// Resolve a Python module base ("pkg/sub") to an exact file, for relative imports.
-fn resolve_py_exact(index: &FileIndex, base: &str) -> Option<String> {
-    [format!("{base}.py"), format!("{base}/__init__.py")].into_iter().find(|candidate| index.contains(candidate))
-}
-
-/// Resolve a GDScript `res://` path (or a bare path) to a file in the scan, if present.
-fn resolve_res(raw: &str, index: &FileIndex) -> Option<String> {
-    let stripped = raw.trim_matches(|character| character == '"' || character == '\'');
-    let rel = stripped.strip_prefix("res://").unwrap_or(stripped);
-    if index.contains(rel) {
-        return Some(rel.to_string());
-    }
-    // Deterministic tie-break over the unordered index.
-    index.iter().filter(|path| path.ends_with(&format!("/{rel}"))).min().cloned()
+/// Go: an `import "path"` resolves to a package directory; link to every scanned `.go` file in it.
+/// Go imports are package- (directory-) scoped, not file-scoped, so the whole package is the target.
+fn go_edges(node: Node, source: &[u8], from: &str, index: &FileIndex, out: &mut Vec<Edge>) {
+    for_each(node, &mut |current| {
+        if current.kind() == "import_spec" {
+            if let Some(path) = current.child_by_field_name("path") {
+                for target in go_package_files(unquote(text(path, source)), index) {
+                    // A file never imports its own package.
+                    if target != from {
+                        push(out, from, &target, "import");
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// Push a resolved edge; its `symbols` are filled afterward by `annotate_symbols`.
@@ -295,41 +303,6 @@ fn text<'a>(node: Node, source: &'a [u8]) -> &'a str {
 /// The text of a node's named field, if present and valid UTF-8.
 fn field_text<'a>(node: Node, field: &str, source: &'a [u8]) -> Option<&'a str> {
     node.child_by_field_name(field).and_then(|child| child.utf8_text(source).ok())
-}
-
-/// The parent directory of a normalized path ("" when there is none).
-fn parent_dir(path: &str) -> &str {
-    match path.rfind('/') {
-        Some(index) => &path[..index],
-        None => "",
-    }
-}
-
-/// The file stem of a normalized path (basename without its extension).
-fn file_stem(path: &str) -> &str {
-    let base = path.rsplit('/').next().unwrap_or(path);
-    match base.rfind('.') {
-        Some(index) => &base[..index],
-        None => base,
-    }
-}
-
-/// Join a directory and a relative path, handling an empty directory.
-fn join(dir: &str, rest: &str) -> String {
-    if dir.is_empty() {
-        rest.to_string()
-    } else {
-        format!("{dir}/{rest}")
-    }
-}
-
-/// Go up from `dir` so that level 1 is `dir` itself, level 2 its parent, and so on.
-fn go_up(dir: &str, level: usize) -> String {
-    let mut current = dir;
-    for _ in 1..level {
-        current = parent_dir(current);
-    }
-    current.to_string()
 }
 
 #[cfg(test)]
@@ -414,6 +387,36 @@ mod tests {
         assert!(kinds.contains(&("actors/base.gd", "extends")));
         assert!(kinds.contains(&("weapons/bullet.gd", "preload")));
         assert!(kinds.contains(&("fx/spark.gd", "preload")));
+    }
+
+    /// A relative TypeScript import/export-from/require resolves to a file; a bare specifier does not.
+    #[test]
+    fn ts_relative_imports_resolve() {
+        let importer = file("src/app.ts", "import { helper } from \"./util\";\nexport { Thing } from \"./thing\";\nconst fs = require(\"./fs\");\nimport { lib } from \"./lib.js\";\nimport React from \"react\";\n");
+        let idx = index(&["src/app.ts", "src/util.ts", "src/thing.tsx", "src/fs.js", "src/lib.ts"]);
+        let edges = import_edges(&importer, "src/app.ts", &idx, &SymbolNames::new());
+        let targets: Vec<_> = edges.iter().map(|edge| edge.to.as_str()).collect();
+        assert!(targets.contains(&"src/util.ts"));
+        assert!(targets.contains(&"src/thing.tsx"));
+        assert!(targets.contains(&"src/fs.js"));
+        // A `.js` ESM specifier resolves to the `.ts` source.
+        assert!(targets.contains(&"src/lib.ts"));
+        // The bare "react" specifier is external, so no edge is invented.
+        assert_eq!(edges.len(), 4);
+    }
+
+    /// A Go import links to every scanned `.go` file of the imported package (Option A).
+    #[test]
+    fn go_import_links_whole_package() {
+        let importer = file("app/main.go", "package main\nimport \"example.com/app/store\"\n");
+        let idx = index(&["app/main.go", "store/a.go", "store/b.go", "other/c.go"]);
+        let edges = import_edges(&importer, "app/main.go", &idx, &SymbolNames::new());
+        let targets: Vec<_> = edges.iter().map(|edge| edge.to.as_str()).collect();
+        assert!(targets.contains(&"store/a.go"));
+        assert!(targets.contains(&"store/b.go"));
+        // A different package is not linked.
+        assert!(!targets.contains(&"other/c.go"));
+        assert_eq!(edges.len(), 2);
     }
 
     /// `extends Node` (a class name, not a path) produces no edge.
