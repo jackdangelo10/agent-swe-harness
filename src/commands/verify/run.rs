@@ -38,7 +38,7 @@ pub fn run(workspace: &str, config: &HarnessConfig) -> Result<bool> {
     }
     // Give each agent the concrete diff of everything touched this session (code plus any
     // accompanying ADR, brief, or config), and size the fan-out from the source change.
-    let diff = git_diff(&touched_files(workspace))?;
+    let diff = git_diff(&touched_files(workspace), config.repo_root())?;
     let (files, lines) = change_size(&changed)?;
     // The deterministic checker already proves some dimensions when `check --changed` is clean.
     let check_clean = config.verify.skip_deterministically_confirmed && deterministic_check_clean()?;
@@ -78,8 +78,13 @@ fn lane_with(
         println!("verify lane: {reference} brings no changes; sealed pass");
         return Ok(true);
     }
+    // Fold in the working-tree durable records (ADR, registry, briefs) so the lane's extensibility
+    // and registry dimensions see them: the branch-range diff above would miss a record that lives
+    // in the working tree rather than on the lane's commits.
+    let records = diff_of(&record_paths(), repo).unwrap_or_default();
+    let full = format!("{diff}\n{records}");
     let (files, lines) = lane_size(reference, repo)?;
-    let verdicts = judge_fn(&diff, files, lines, config, false)?;
+    let verdicts = judge_fn(&full, files, lines, config, false)?;
     let verdict = seal_lane(workspace, &sha, &verdicts)?;
     let short = sha.get(..12).unwrap_or(&sha);
     println!("verify lane {reference} ({short}): sealed {} across {} dimensions", verdict.label(), verdicts.len());
@@ -151,29 +156,29 @@ fn report_non_passing(verdicts: &[PrincipleVerdict]) {
 }
 
 /// The diff the agents judge: the touched files plus the durable workspace records, against HEAD.
+fn git_diff(touched: &[String], repo: &Path) -> Result<String> {
+    diff_of(&diff_paths(touched), repo)
+}
+
+/// The working-tree diff of `paths` in `repo` against HEAD, never mutating the index.
 ///
 /// Tracked changes come from `git diff HEAD`; each untracked (not gitignored) new file is shown as
-/// an addition via `git diff --no-index /dev/null <file>`, so a brand-new file - like a new ADR or
-/// this very orchestrator - is judged rather than invisible. The index is never mutated.
-fn git_diff(touched: &[String]) -> Result<String> {
-    // Diff the touched files plus the durable workspace records, so a new ADR, registry entry, or
-    // brief is visible to the extensibility/registry/plan dimensions even when it was not routed
-    // through the edit-tool ledger. Never mutates the index: tracked changes come from `git diff
-    // HEAD`, and each untracked file is diffed against /dev/null. A missing path simply matches
-    // nothing, so a repo without one of the record dirs is handled, not errored.
-    let paths = diff_paths(touched);
+/// an addition via `git diff --no-index /dev/null <file>`, so a brand-new file - like a new ADR -
+/// is judged rather than invisible. A missing path simply matches nothing, so a repo without one of
+/// the record dirs is handled, not errored.
+fn diff_of(paths: &[String], repo: &Path) -> Result<String> {
     let mut out = String::new();
     // Tracked modifications across the paths.
-    let tracked = Command::new("git").args(["diff", "HEAD", "--"]).args(&paths).output().context("running git diff")?;
+    let tracked = Command::new("git").current_dir(repo).args(["diff", "HEAD", "--"]).args(paths).output().context("running git diff")?;
     if !tracked.status.success() {
         bail!("git diff HEAD failed: {}", String::from_utf8_lossy(&tracked.stderr).trim());
     }
     out.push_str(&String::from_utf8_lossy(&tracked.stdout));
     // New (untracked, not gitignored) files under the paths, each shown as an addition.
-    let listed = Command::new("git").args(["ls-files", "--others", "--exclude-standard", "--"]).args(&paths).output().context("listing untracked files")?;
+    let listed = Command::new("git").current_dir(repo).args(["ls-files", "--others", "--exclude-standard", "--"]).args(paths).output().context("listing untracked files")?;
     for file in String::from_utf8_lossy(&listed.stdout).lines() {
         // --no-index exits non-zero when the files differ (always, vs /dev/null), so take stdout as-is.
-        if let Ok(added) = Command::new("git").args(["diff", "--no-index", "--", "/dev/null", file]).output() {
+        if let Ok(added) = Command::new("git").current_dir(repo).args(["diff", "--no-index", "--", "/dev/null", file]).output() {
             out.push_str(&String::from_utf8_lossy(&added.stdout));
         }
     }
@@ -183,10 +188,15 @@ fn git_diff(touched: &[String]) -> Result<String> {
 /// The durable `ai_workspace/` records (ADRs, registry, briefs) always shown to the agents.
 const WORKSPACE_RECORDS: &[&str] = &["ai_workspace/adr", "ai_workspace/registry", "ai_workspace/briefs"];
 
-/// The paths the agent diff covers: the touched files plus the durable workspace record dirs.
+/// The durable workspace record dirs as owned path strings, for `diff_of`.
+fn record_paths() -> Vec<String> {
+    WORKSPACE_RECORDS.iter().map(|record| record.to_string()).collect()
+}
+
+/// The paths the `verify run` agent diff covers: the touched files plus the durable record dirs.
 fn diff_paths(touched: &[String]) -> Vec<String> {
     let mut paths = touched.to_vec();
-    paths.extend(WORKSPACE_RECORDS.iter().map(|record| record.to_string()));
+    paths.extend(record_paths());
     paths
 }
 
