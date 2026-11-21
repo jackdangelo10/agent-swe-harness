@@ -352,11 +352,11 @@ Agent-agnostic, language-aware, one binary. Commands:
 - `swe-harness verify <fingerprint|changed|status|seal>` — the verification gate (§3.4):
   fingerprint the change set, list changed files, read the gate status, or seal the swarm's
   per-principle verdicts (JSON on stdin) into a record.
+- `swe-harness graph [paths…]` — emit the semantic graph (constructs per file, parsed with tree-sitter) as versioned JSON: the deterministic node layer of the visibility index (ADR-0006/0007), import edges to follow.
 
 Internally, `check` implements every deterministic rule in Rust (duplication via normalized
-logical-line windows, import cycles via Tarjan SCC, and the file/folder/emoji/comment/error
-checks) with no external dependencies; the separate `lint` command (ADR-0004) shells to the
-per-language tools in §4.3 and normalizes their output into the same tiered report.
+logical-line windows, import cycles via Tarjan SCC, the file/folder/comment/error checks),
+dependency-free; only `graph` pulls a runtime dependency (tree-sitter), and `lint` (ADR-0004) shells to the per-language tools in §4.3.
 
 ---
 

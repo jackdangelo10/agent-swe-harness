@@ -43,6 +43,19 @@ pub enum Command {
     Verify(VerifyArgs),
     /// Manage the per-rule, per-file baseline of grandfathered hits (the ratchet).
     Baseline(BaselineArgs),
+    /// Emit the semantic graph (constructs per file) of the scanned source, as JSON.
+    Graph(GraphArgs),
+}
+
+/// Arguments for `swe-harness graph`.
+#[derive(Debug, Args)]
+pub struct GraphArgs {
+    /// Paths to scan; defaults to the current directory.
+    #[arg(default_value = ".")]
+    pub paths: Vec<PathBuf>,
+    /// Path to the project config file.
+    #[arg(long, default_value = "harness.config.toml")]
+    pub config: PathBuf,
 }
 
 /// Arguments for `swe-harness baseline`.

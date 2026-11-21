@@ -144,3 +144,10 @@ kind = "config"
 location = "src/check/project/layout.rs"
 purpose = "A per-file check: a file whose name matches a test marker must live in a configured test location (unit/integration/e2e), at a configurable tier."
 invariants = ["only marker-matched files are subject to the policy", "a repo that colocates tests relaxes the markers"]
+
+[[concept]]
+name = "SemanticIndex"
+kind = "subsystem"
+location = "src/semantic/"
+purpose = "Parses the active languages with tree-sitter and emits a deterministic graph (SemanticGraph: nodes = files with their definitions) the spatial map and queries consume."
+invariants = ["generated from source, never from model memory", "unsupported languages are skipped, not guessed", "the JSON export carries a schema_version"]
