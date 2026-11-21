@@ -8,17 +8,11 @@
 pub mod baseline;
 pub mod briefs;
 pub mod dir_file_count;
-pub mod duplication;
-pub mod emojis;
-pub mod file_length;
-pub mod filename_symbol;
-pub mod function_docs;
 pub mod imports;
-pub mod module_blurb;
+pub mod content;
 pub mod pragma;
 pub mod project;
 pub mod secrets;
-pub mod swallowed_errors;
 pub mod workspace;
 
 use std::collections::HashSet;
@@ -181,7 +175,7 @@ pub fn evaluate_raw(walk: &source::Walk, config: &HarnessConfig, ruleset: &RuleS
     }
 
     // Cross-file check: duplicated logic (the law of 3), reported per duplicated region.
-    for located in duplication::check(&walk.files, config) {
+    for located in content::duplication::check(&walk.files, config) {
         collect(&mut findings, &mut allowed, &located.path, vec![located.finding], Tier::Flag, config, ruleset, &no_allows);
     }
 
@@ -288,13 +282,14 @@ fn evaluate_file(
     let path = file.path.as_path();
     // Each check runs with its default tier; config may override it in `collect`.
     collect(findings, allowed, path, workspace::check(path, config), Tier::Block, config, ruleset, &allows);
-    collect(findings, allowed, path, emojis::check(&file.content), Tier::Block, config, ruleset, &allows);
-    collect(findings, allowed, path, file_length::check(&file.content, config), Tier::Flag, config, ruleset, &allows);
-    collect(findings, allowed, path, swallowed_errors::check(&file.content, file.language), Tier::Block, config, ruleset, &allows);
-    collect(findings, allowed, path, function_docs::check(&file.content, file.language, &file.path.to_string_lossy()), Tier::Block, config, ruleset, &allows);
-    collect(findings, allowed, path, filename_symbol::check(&file.content, file.language, &file.path.to_string_lossy()), Tier::Block, config, ruleset, &allows);
+    collect(findings, allowed, path, content::emojis::check(&file.content), Tier::Block, config, ruleset, &allows);
+    collect(findings, allowed, path, content::file_length::check(&file.content, config), Tier::Flag, config, ruleset, &allows);
+    collect(findings, allowed, path, content::swallowed_errors::check(&file.content, file.language), Tier::Block, config, ruleset, &allows);
+    collect(findings, allowed, path, content::function_docs::check(&file.content, file.language, &file.path.to_string_lossy()), Tier::Block, config, ruleset, &allows);
+    collect(findings, allowed, path, content::filename_symbol::check(&file.content, file.language, &file.path.to_string_lossy()), Tier::Block, config, ruleset, &allows);
+    collect(findings, allowed, path, content::private_access::check(&file.content, file.language), Tier::Flag, config, ruleset, &allows);
     if let Some(language) = file.language {
-        collect(findings, allowed, path, module_blurb::check(&file.content, language), Tier::Block, config, ruleset, &allows);
+        collect(findings, allowed, path, content::module_blurb::check(&file.content, language), Tier::Block, config, ruleset, &allows);
     }
     // Project-defined checks (banned patterns, path-scoped rules) carry their own tier and
     // handle their own pragma suppression, so they are appended directly.

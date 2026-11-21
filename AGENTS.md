@@ -41,6 +41,7 @@ under `ai_workspace/`, never in source, `docs/`, or the repo root.
 - **Transient work lives in ai_workspace/** - *block* - Plans, notes, brainstorming, handoff records, and any other transient agent output are written under ai_workspace/, never in source directories, docs/, or the repo root.
 - **Reuse over reimplementation (law of 3)** - *flag* - Duplicated logic above the configured token threshold is flagged. On the third occurrence of a shape, extract it; before that, judge whether an abstraction is warranted.
 - **No swallowed errors** - *block* - Errors are handled or propagated, never silently swallowed. No bare except, empty catch, or discarded error return.
+- **Keep private members private** - *flag* - A GDScript file does not reach another object's `_`-prefixed private members: no `other._method()`, no `other._field`, and no `other.call("_method")`. Own-object access (bare `_foo()`, `self._foo()`, `super._foo()`) is fine.
 - **Remove on replace** - *flag* - Replaced or orphaned code is deleted in the same change, not left beside its replacement.
 - **No import cycles** - *block* - The module import graph is acyclic.
 - **Import the public interface, not internals** - *flag* - A feature imports another feature only through its declared public interface, not its internal files.

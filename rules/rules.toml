@@ -115,6 +115,15 @@ statement = "Errors are handled or propagated, never silently swallowed. No bare
 rationale = "A swallowed error hides failure and defers the cost to a harder-to-find bug later. Fail loud."
 
 [[rule]]
+id = "private_access"
+title = "Keep private members private"
+tier = "flag"
+surface = "edit"
+languages = ["gdscript"]
+statement = "A GDScript file does not reach another object's `_`-prefixed private members: no `other._method()`, no `other._field`, and no `other.call(\"_method\")`. Own-object access (bare `_foo()`, `self._foo()`, `super._foo()`) is fine."
+rationale = "The leading-underscore convention marks privates; reaching across an object boundary into them couples features to internals the owner never promised to keep."
+
+[[rule]]
 id = "dead_code"
 title = "Remove on replace"
 tier = "flag"
