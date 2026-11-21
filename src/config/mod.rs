@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::rules::Tier;
 
-mod policy;
+pub(crate) mod policy;
 
 pub use policy::{SecretsConfig, TestsConfig};
 

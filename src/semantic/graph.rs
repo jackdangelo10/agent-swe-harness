@@ -91,16 +91,9 @@ impl SemanticGraph {
     }
 }
 
-/// The lowercase name of a language for the JSON `language` field.
+/// The lowercase name of a language for the JSON `language` field (`unknown` when unset).
 fn language_name(language: Option<Language>) -> &'static str {
-    match language {
-        Some(Language::Python) => "python",
-        Some(Language::Rust) => "rust",
-        Some(Language::GdScript) => "gdscript",
-        Some(Language::TypeScript) => "typescript",
-        Some(Language::Go) => "go",
-        _ => "unknown",
-    }
+    language.map(Language::name).unwrap_or("unknown")
 }
 
 /// Normalize a path for the export: strip a leading `./`.

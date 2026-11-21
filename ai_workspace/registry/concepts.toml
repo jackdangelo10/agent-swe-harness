@@ -142,8 +142,8 @@ invariants = ["coverage is a .gitignore glob heuristic, not git's full ignore en
 name = "TestLayoutPolicy"
 kind = "config"
 location = "src/check/project/layout.rs"
-purpose = "A per-file check: a file whose name matches a test marker must live in a configured test location (unit/integration/e2e), at a configurable tier."
-invariants = ["only marker-matched files are subject to the policy", "a repo that colocates tests relaxes the markers"]
+purpose = "A per-file, per-language check: a file matching a language's test markers must live in one of that language's test locations, at a configurable tier."
+invariants = ["the policy is keyed by the file's language", "colocated-convention languages (Rust, Go, TS/JS) have no built-in policy and are not flagged", "a [tests.<language>] table overrides the built-in convention"]
 
 [[concept]]
 name = "Walkthrough"

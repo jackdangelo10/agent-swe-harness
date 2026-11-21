@@ -116,13 +116,18 @@ exclude = ["**/node_modules/**", "**/out/**"]
 # allow    = [".env.example", ".env.sample"]
 
 [tests]
-# Test-layout policy (per file): a file whose name matches a `markers` glob must live under one
-# of the `locations` globs (the unit/integration/e2e directories), or it is flagged. `tier` is
-# flag (default), block, or off. Defaults mark the common Python/TS separate-file conventions
-# and allow the conventional test dirs; a repo that colocates tests should relax `markers`.
-# tier      = "flag"
-# markers   = ["test_*.py", "*_test.py", "*.test.ts", "*.spec.ts"]
-# locations = ["tests/**", "test/**", "**/tests/**", "**/__tests__/**", "e2e/**", "spec/**", "**/spec/**"]
+# Test-layout policy, PER LANGUAGE. A file whose name matches a language's `markers` must live
+# under one of that language's `locations`, or it is flagged. `tier` is flag (default)/block/off.
+# Built-in conventions: Python and GDScript are nudged toward a test directory; Rust, Go and TS/JS
+# have no policy (colocated tests are idiomatic there and never flagged). Add or override a
+# language with a `[tests.<language>]` table; an empty `markers` disables the policy for it.
+# tier = "flag"
+# [tests.python]                 # override the built-in Python convention
+# markers   = ["test_*.py", "*_test.py"]
+# locations = ["tests/**", "**/tests/**"]
+# [tests.rust]                   # opt Rust in: require separate test files under tests/
+# markers   = ["*_test.rs"]
+# locations = ["tests/**"]
 
 [baseline]
 # The ratchet: per-rule, per-file counts of grandfathered hits that may only shrink.

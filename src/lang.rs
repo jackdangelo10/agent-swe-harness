@@ -47,4 +47,15 @@ impl Language {
             Language::GdScript => &["##", "#"],
         }
     }
+
+    /// The canonical lowercase name of the language, used as a config and export key.
+    pub fn name(self) -> &'static str {
+        match self {
+            Language::TypeScript => "typescript",
+            Language::Python => "python",
+            Language::Rust => "rust",
+            Language::Go => "go",
+            Language::GdScript => "gdscript",
+        }
+    }
 }

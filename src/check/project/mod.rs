@@ -38,8 +38,8 @@ pub fn check_file(file: &SourceFile, config: &HarnessConfig) -> Vec<Finding> {
     for rule in &config.check.path_rule {
         path_rule_findings(&mut findings, file, &path, rule, &allows);
     }
-    // Test-layout policy: a marked test file must live in a configured test location.
-    layout::test_layout_findings(&mut findings, &path, &config.tests, &allows);
+    // Test-layout policy: a marked test file must live in a configured test location for its language.
+    layout::test_layout_findings(&mut findings, &path, file.language, &config.tests, &allows);
     findings
 }
 
