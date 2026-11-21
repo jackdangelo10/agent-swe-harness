@@ -54,22 +54,47 @@ impl Target {
     }
 }
 
+/// The marker every generated doc carries in its header; its absence means a hand-written file.
+const GENERATED_MARKER: &str = "Compiled from rules/rules.toml";
+
 /// Compile the canonical rule set into every agent doc and write them.
 ///
-/// Returns `Ok(true)` on success.
+/// A doc that already exists without the generated marker is hand-written and is never overwritten;
+/// it is reported so the user can move custom rules into a `[docs] append` file instead. Returns
+/// `Ok(true)` on success.
 pub fn run(args: &CompileArgs) -> Result<bool> {
     // Load the project config (for effective tiers) and the canonical rule set.
     let config = HarnessConfig::load(&args.config)?;
     let ruleset = RuleSet::load(&args.rules)?;
-    // Render and write each target's doc to the current directory.
+    // Render and write each target's doc, never over a hand-written one.
+    let mut skipped = Vec::new();
     for (name, content) in documents(&ruleset, &config) {
-        std::fs::write(name, content).with_context(|| format!("writing {name}"))?;
+        if may_overwrite(name)? {
+            std::fs::write(name, content).with_context(|| format!("writing {name}"))?;
+        } else {
+            skipped.push(name);
+        }
     }
-    println!(
-        "compiled {} rules into CLAUDE.md and AGENTS.md",
-        ruleset.rules.len()
-    );
+    if skipped.is_empty() {
+        println!("compiled {} rules into CLAUDE.md and AGENTS.md", ruleset.rules.len());
+    } else {
+        println!(
+            "compiled {} rules; kept {} (hand-written, no generated marker) - move custom rules into a [docs] append file in harness.config.toml, then recompile",
+            ruleset.rules.len(),
+            skipped.join(", ")
+        );
+    }
     Ok(true)
+}
+
+/// Whether the doc at `name` may be (over)written: it is absent, or it is a previously generated
+/// file (carries the marker). A hand-written file is never clobbered.
+fn may_overwrite(name: &str) -> Result<bool> {
+    if !std::path::Path::new(name).exists() {
+        return Ok(true);
+    }
+    let existing = std::fs::read_to_string(name).with_context(|| format!("reading {name}"))?;
+    Ok(existing.contains(GENERATED_MARKER))
 }
 
 /// Render every agent doc, returning each filename and its content.
@@ -147,6 +172,24 @@ mod tests {
         // A missing file is reported and skipped, producing nothing.
         config.docs.append = vec![dir.join("nope.md").to_str().unwrap().to_string()];
         assert_eq!(project_sections(&config), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A hand-written doc (no generated marker) is never overwritten; absent or generated ones are.
+    #[test]
+    fn may_overwrite_protects_hand_written_docs() {
+        // Every generated doc carries the marker, so a regenerate recognizes its own output.
+        assert!(header().contains(GENERATED_MARKER));
+        let dir = std::env::temp_dir().join(format!("swe-overwrite-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let absent = dir.join("absent.md");
+        assert!(may_overwrite(absent.to_str().unwrap()).expect("absent is writable"));
+        let hand = dir.join("hand.md");
+        std::fs::write(&hand, "# my project rules\n").expect("write");
+        assert!(!may_overwrite(hand.to_str().unwrap()).expect("hand-written is kept"));
+        let generated = dir.join("gen.md");
+        std::fs::write(&generated, header()).expect("write");
+        assert!(may_overwrite(generated.to_str().unwrap()).expect("generated is overwritable"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

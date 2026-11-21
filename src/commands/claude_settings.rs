@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 /// The hooks the harness installs: (event, optional matcher, command).
 const HARNESS_HOOKS: &[(&str, Option<&str>, &str)] = &[
     ("PostToolUse", Some("Edit|Write|MultiEdit"), "swe-harness hook post-edit"),
-    ("PreToolUse", Some("Bash"), "swe-harness hook pre-tool-use"),
+    ("PreToolUse", Some("Bash|PowerShell"), "swe-harness hook pre-tool-use"),
     ("Stop", None, "swe-harness hook stop"),
     ("SessionStart", Some("startup|resume|clear"), "swe-harness hook session-start"),
 ];
