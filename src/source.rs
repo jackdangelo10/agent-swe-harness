@@ -20,6 +20,14 @@ pub struct SourceFile {
     pub language: Option<Language>,
 }
 
+/// Build a `SourceFile` fixture from a path and content, detecting the language from the path.
+///
+/// Shared by the tests across modules so the construction is defined once.
+#[cfg(test)]
+pub(crate) fn source_file(path: &str, content: &str) -> SourceFile {
+    SourceFile { path: PathBuf::from(path), content: content.to_string(), language: Language::from_path(Path::new(path)) }
+}
+
 /// The result of walking the inputs: readable files and the directories seen.
 pub struct Walk {
     /// Every readable text file found.

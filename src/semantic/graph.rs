@@ -242,12 +242,9 @@ impl SymbolIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::source_file as file;
     use std::path::PathBuf;
 
-    /// Build a source file fixture.
-    fn file(path: &str, content: &str) -> SourceFile {
-        SourceFile { path: PathBuf::from(path), content: content.to_string(), language: Language::from_path(std::path::Path::new(path)) }
-    }
 
     /// The graph keeps supported files with their definitions, skips unsupported ones, and
     /// serializes to versioned JSON.

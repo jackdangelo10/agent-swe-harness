@@ -66,13 +66,10 @@ fn definition_kind(node_kind: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::source_file as file;
     use crate::lang::Language;
     use std::path::PathBuf;
 
-    /// Build a source file fixture for a given path and content.
-    fn file(path: &str, content: &str) -> SourceFile {
-        SourceFile { path: PathBuf::from(path), content: content.to_string(), language: Language::from_path(std::path::Path::new(path)) }
-    }
 
     /// Python functions and classes (including methods) are extracted with their kinds.
     #[test]
