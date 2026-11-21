@@ -43,14 +43,14 @@ id = "extensibility"
 model = "sonnet"
 may_block = false
 deterministically_confirmed = false
-rubric = "Architectural choices weighed for scale and recorded as an ADR when warranted. A trivial, local change warrants none."
+rubric = "Architectural choices weighed for scale and recorded as an ADR when warranted. A trivial, local change warrants none. Existing ADRs are listed on disk in the prompt - an ADR recorded there for this change satisfies the check; judge against that list, NOT whether the diff adds the ADR file."
 
 [[dimension]]
 id = "registry"
 model = "sonnet"
 may_block = false
 deterministically_confirmed = false
-rubric = "New concepts checked against ai_workspace/registry/concepts.toml; a near-match forwarded to the user rather than guessed. No new type or paradigm means nothing to record."
+rubric = "New concepts checked against ai_workspace/registry/concepts.toml; a near-match forwarded to the user rather than guessed. No new type or paradigm means nothing to record. The current concepts.toml is provided on disk in the prompt - judge against its contents, NOT whether the diff touches the file."
 
 [[dimension]]
 id = "structure"

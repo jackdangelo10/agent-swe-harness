@@ -79,7 +79,11 @@ pub fn run_claude(prompt: &str, model: &str, sandbox: &Path) -> Result<String> {
 }
 
 /// Build the judging prompt for a cluster of one or more dimensions.
-pub fn build_prompt(dims: &[&Dimension], diff: &str) -> String {
+///
+/// For the `registry` and `extensibility` dimensions it folds in the relevant records read from
+/// disk in `repo` (concepts.toml, the ADR list), so those agents judge the actual files rather than
+/// a diff that may never contain them (they are committed records, sometimes gitignored).
+pub fn build_prompt(dims: &[&Dimension], diff: &str, repo: &Path) -> String {
     let may_block = dims.iter().any(|dim| dim.may_block);
     let options = if may_block { "\"pass\" | \"fail\" | \"blocked\"" } else { "\"pass\" | \"fail\"" };
     // One labeled rubric per dimension the agent must judge.
@@ -89,16 +93,47 @@ pub fn build_prompt(dims: &[&Dimension], diff: &str) -> String {
     }
     format!(
         "You are a verification agent judging engineering dimensions of a code change. You have no \
-         tools; judge only from the diff below, strictly and concretely, and reply with JSON \
-         only.\n\nDimensions:\n{rubrics}\nReturn ONLY a JSON object with a `verdicts` array, one \
-         entry per dimension, no prose and no markdown fences:\n{{\"verdicts\": [{{\"id\": \
-         \"<dimension>\", \"verdict\": {options}, \"evidence\": \"1-2 sentences citing \
+         tools; judge from the diff and any on-disk context below, strictly and concretely, and \
+         reply with JSON only.\n\nDimensions:\n{rubrics}\nReturn ONLY a JSON object with a \
+         `verdicts` array, one entry per dimension, no prose and no markdown fences:\n{{\"verdicts\": \
+         [{{\"id\": \"<dimension>\", \"verdict\": {options}, \"evidence\": \"1-2 sentences citing \
          file:line\"}}]}}\n\nUse \"fail\" only for a concrete, fixable violation you can \
-         cite.\n\nDiff:\n{diff}\n",
+         cite.\n\nDiff:\n{diff}\n{context}",
         rubrics = rubrics,
         options = options,
         diff = diff,
+        context = records_context(dims, repo),
     )
+}
+
+/// On-disk context for the record-checking dimensions: concepts.toml for `registry`, the ADR list
+/// for `extensibility`. Empty when neither dimension is present or the files are absent.
+fn records_context(dims: &[&Dimension], repo: &Path) -> String {
+    let mut out = String::new();
+    if dims.iter().any(|dim| dim.id == "registry") {
+        if let Ok(content) = std::fs::read_to_string(repo.join("ai_workspace/registry/concepts.toml")) {
+            out.push_str(&format!(
+                "\nOn disk - ai_workspace/registry/concepts.toml (authoritative for `registry`; judge against this, not only the diff):\n{content}\n"
+            ));
+        }
+    }
+    if dims.iter().any(|dim| dim.id == "extensibility") {
+        if let Ok(entries) = std::fs::read_dir(repo.join("ai_workspace/adr")) {
+            let mut names: Vec<String> = entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().to_string())
+                .filter(|name| name.ends_with(".md"))
+                .collect();
+            names.sort();
+            if !names.is_empty() {
+                out.push_str(&format!(
+                    "\nOn disk - existing ADRs in ai_workspace/adr/ (authoritative for `extensibility`; an ADR recorded here satisfies the check): {}\n",
+                    names.join(", ")
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// The outer JSON envelope that `claude -p --output-format json` prints.
@@ -162,6 +197,31 @@ mod tests {
         let verdicts = parse_verdicts(out).expect("verdicts");
         assert_eq!(verdicts.len(), 2);
         assert_eq!(verdicts[0].verdict, Verdict::Fail);
+    }
+
+    /// The record dimensions get concepts.toml and the ADR list from disk; other dimensions do not.
+    #[test]
+    fn records_context_reads_concepts_and_adrs() {
+        let dir = std::env::temp_dir().join(format!("swe-harness-ctx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ai_workspace/registry")).expect("mkdir registry");
+        std::fs::create_dir_all(dir.join("ai_workspace/adr")).expect("mkdir adr");
+        std::fs::write(dir.join("ai_workspace/registry/concepts.toml"), "name = \"Equipment\"").expect("write concepts");
+        std::fs::write(dir.join("ai_workspace/adr/0001-slots.md"), "# ADR").expect("write adr");
+        let make = |id: &str| Dimension {
+            id: id.to_string(),
+            model: "haiku".to_string(),
+            may_block: false,
+            deterministically_confirmed: false,
+            rubric: String::new(),
+        };
+        let (registry, ext, typing) = (make("registry"), make("extensibility"), make("typing"));
+        let ctx = records_context(&[&registry, &ext], &dir);
+        assert!(ctx.contains("Equipment"), "concepts.toml content is included");
+        assert!(ctx.contains("0001-slots.md"), "the ADR filename is listed");
+        // A cluster without the record dimensions gets no on-disk context.
+        assert!(records_context(&[&typing], &dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An error envelope, or output that is not the verdict schema, is an error, not a false pass.

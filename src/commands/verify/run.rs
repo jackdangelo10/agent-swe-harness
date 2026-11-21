@@ -254,6 +254,8 @@ fn cluster_dimensions<'a>(dims: &[&'a Dimension], files: usize, lines: usize, co
 /// waves. Any agent error fails the whole run.
 fn run_clusters(clusters: &[Vec<&Dimension>], diff: &str, config: &HarnessConfig, sandbox: &Path) -> Result<Vec<PrincipleVerdict>> {
     let concurrency = config.verify.concurrency.max(1);
+    // The repo root to read on-disk context (concepts.toml, the ADR list) from for the agents.
+    let repo = config.repo_root();
     // Respect the hard agent cap on the number of clusters.
     let capped = &clusters[..clusters.len().min(config.verify.max_agents)];
     let mut verdicts = Vec::new();
@@ -265,7 +267,7 @@ fn run_clusters(clusters: &[Vec<&Dimension>], diff: &str, config: &HarnessConfig
                 let sender = sender.clone();
                 let model = cluster_model(cluster, config).to_string();
                 scope.spawn(move || {
-                    let _ = sender.send(judge_cluster(cluster, &model, diff, sandbox));
+                    let _ = sender.send(judge_cluster(cluster, &model, diff, sandbox, repo));
                 });
             }
         });
@@ -300,8 +302,8 @@ fn model_rank(model: &str) -> u8 {
 }
 
 /// Judge one cluster of dimensions with a single sandboxed agent, requiring a verdict for each.
-fn judge_cluster(dims: &[&Dimension], model: &str, diff: &str, sandbox: &Path) -> Result<Vec<PrincipleVerdict>> {
-    let stdout = agent::run_claude(&agent::build_prompt(dims, diff), model, sandbox)?;
+fn judge_cluster(dims: &[&Dimension], model: &str, diff: &str, sandbox: &Path, repo: &Path) -> Result<Vec<PrincipleVerdict>> {
+    let stdout = agent::run_claude(&agent::build_prompt(dims, diff, repo), model, sandbox)?;
     let verdicts = agent::parse_verdicts(&stdout)?;
     // A strict gate seals nothing partial: every requested dimension must come back judged.
     for dim in dims {
