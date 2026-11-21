@@ -53,6 +53,7 @@ rationale = "The contract of a symbol must be readable without reading its body.
 
 [[rule]]
 id = "body_comments"
+reviewer_judged = true
 title = "Procedural body comments"
 tier = "flag"
 surface = "edit"
@@ -125,6 +126,7 @@ rationale = "The leading-underscore convention marks privates; reaching across a
 
 [[rule]]
 id = "dead_code"
+reviewer_judged = true
 title = "Remove on replace"
 tier = "flag"
 surface = "edit"
@@ -143,6 +145,7 @@ rationale = "Cycles couple features that should be separable and make reasoning 
 
 [[rule]]
 id = "feature_boundaries"
+reviewer_judged = true
 title = "Import the public interface, not internals"
 tier = "flag"
 surface = "edit"
@@ -152,6 +155,7 @@ rationale = "Reaching into internals erodes feature boundaries and spreads the b
 
 [[rule]]
 id = "magic_values"
+reviewer_judged = true
 title = "No magic numbers or strings"
 tier = "flag"
 surface = "edit"
@@ -161,6 +165,7 @@ rationale = "A value defined once is a single source of truth; copies drift and 
 
 [[rule]]
 id = "docstring_sync"
+reviewer_judged = true
 title = "Docs track behavior"
 tier = "flag"
 surface = "edit"
@@ -170,6 +175,7 @@ rationale = "A stale docstring is worse than none: it asserts a contract the cod
 
 [[rule]]
 id = "tests_for_logic"
+reviewer_judged = true
 title = "Tests for new logic, colocated by feature"
 tier = "flag"
 surface = "edit"
@@ -179,6 +185,7 @@ rationale = "Untested logic has no guard against the drift the other rules try t
 
 [[rule]]
 id = "typing"
+reviewer_judged = true
 title = "Strong typing everywhere the language allows"
 tier = "block"
 surface = "edit"
@@ -192,6 +199,7 @@ rationale = "Types are the infrastructure that makes drift mechanically detectab
 
 [[rule]]
 id = "plan_brief"
+reviewer_judged = true
 title = "Open a brief before implementing"
 tier = "flag"
 surface = "plan"
@@ -210,6 +218,7 @@ rationale = "The agent must interview the user until it knows exactly what to do
 
 [[rule]]
 id = "deps_currency"
+reviewer_judged = true
 title = "Verify library versions against the network"
 tier = "flag"
 surface = "plan"
@@ -219,6 +228,7 @@ rationale = "Model memory of library APIs is stale and version-blind; shipping a
 
 [[rule]]
 id = "external_context"
+reviewer_judged = true
 title = "Fetch external context the model lacks"
 tier = "flag"
 surface = "plan"
@@ -228,6 +238,7 @@ rationale = "Acting on a half-known external reference produces confident, wrong
 
 [[rule]]
 id = "extensibility"
+reviewer_judged = true
 title = "Weigh extensibility and record the decision"
 tier = "flag"
 surface = "plan"
@@ -237,6 +248,7 @@ rationale = "An unrecorded architectural choice cannot be reviewed, revisited, o
 
 [[rule]]
 id = "concept_registry"
+reviewer_judged = true
 title = "Consult the concept registry before inventing"
 tier = "flag"
 surface = "plan"

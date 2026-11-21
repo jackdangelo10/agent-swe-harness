@@ -224,11 +224,14 @@ where
         if tier == Tier::Off || !include(rule, tier) {
             continue;
         }
+        // A rule with no deterministic check is marked so the doc does not overclaim enforcement.
+        let enforcement = if rule.reviewer_judged { " *(reviewer-judged; no mechanical check)*" } else { "" };
         out.push_str(&format!(
-            "- **{}** - *{}* - {}\n",
+            "- **{}** - *{}* - {}{}\n",
             rule.title,
             tier.label(),
-            rule.statement
+            rule.statement,
+            enforcement
         ));
     }
 }

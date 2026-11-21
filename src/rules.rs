@@ -66,6 +66,11 @@ pub struct Rule {
     /// Why the rule exists.
     #[allow(dead_code)] // deserialized contract; surfaced by `rules show` later
     pub rationale: String,
+    /// Whether the rule is judged by the reviewer swarm rather than a deterministic check, so
+    /// `swe-harness check` does not catch it - only the Stop-gate swarm does. The generated docs
+    /// mark such a rule so they do not claim enforcement that the mechanical checker lacks.
+    #[serde(default)]
+    pub reviewer_judged: bool,
 }
 
 /// The full canonical rule set, as loaded from `rules.toml`.
