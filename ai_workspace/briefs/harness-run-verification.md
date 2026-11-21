@@ -32,8 +32,12 @@ into Rust.
 The integrity gain: the harness invokes Claude and parses the result, so the verdict text never
 passes through the orchestrating model's hands.
 
-## Ambiguities (forward to user)
-- [ ] **Enforcement/cost fork.** Does the Stop gate REQUIRE a verify-run-produced seal (fully
+## Ambiguities (resolved)
+Resolved: the user chose REQUIRED/strict (ADR 0009), then walked it back to trusted-optional main
+gate + strict merge gate after the lived cost (ADR 0010). Final state: main gate accepts any passing
+record; the merge gate stays attested.
+
+- [x] **Enforcement/cost fork.** Does the Stop gate REQUIRE a verify-run-produced seal (fully
   closes the trust gap, but forces API spend on every gate and a hard `claude`-on-PATH dependency),
   or does `verify run` remain an OPTIONAL trusted path beside manual sealing (integrity on demand,
   no forced cost, graceful when claude is absent)? This shapes whether the seal record must carry a

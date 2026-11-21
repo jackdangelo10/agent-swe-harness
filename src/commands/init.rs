@@ -15,6 +15,8 @@ use crate::rules::{compile, RuleSet};
 
 /// The canonical rule set, embedded at build time.
 const RULES: &str = include_str!("../../rules/rules.toml");
+/// The verification dimensions `verify run` and the skill read, embedded at build time.
+const VERIFY_DIMENSIONS: &str = include_str!("../../rules/verify_dimensions.toml");
 /// The default project config, embedded at build time.
 const CONFIG: &str = include_str!("../../harness.config.toml");
 /// The workspace guide, embedded at build time.
@@ -40,6 +42,7 @@ pub(crate) const GITIGNORE_ENTRIES: &[&str] =
 const TEMPLATES: &[(&str, &str)] = &[
     ("harness.config.toml", CONFIG),
     ("rules/rules.toml", RULES),
+    ("rules/verify_dimensions.toml", VERIFY_DIMENSIONS),
     ("ai_workspace/README.md", WORKSPACE_README),
     ("ai_workspace/adr/0000-template.md", ADR_TEMPLATE),
     ("ai_workspace/briefs/_template.md", BRIEF_TEMPLATE),
