@@ -167,6 +167,10 @@ pub enum VerifyCommand {
     Lane {
         /// The lane branch or ref to verify (for example `worktree-agent-abc`).
         reference: String,
+        /// Seal the lane as passed without running the swarm, recording this reason in the lane
+        /// record - a sanctioned override for a change the gate will not converge on.
+        #[arg(long)]
+        waive: Option<String>,
     },
 }
 

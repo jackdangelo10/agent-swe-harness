@@ -132,7 +132,7 @@ pub fn run(args: &VerifyArgs) -> Result<bool> {
         }
         VerifyCommand::Seal => seal(workspace),
         VerifyCommand::Run => run::run(workspace, &config),
-        VerifyCommand::Lane { reference } => run::lane(workspace, &config, reference),
+        VerifyCommand::Lane { reference, waive } => run::lane(workspace, &config, reference, waive.as_deref()),
     }
 }
 

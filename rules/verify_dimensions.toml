@@ -71,7 +71,7 @@ id = "typing"
 model = "haiku"
 may_block = false
 deterministically_confirmed = false
-rubric = "Fail ONLY for an actual escape hatch (any, Any, interface{}, an untyped dynamic value) used where a concrete type was available. A string or JSON boundary that is parsed into a typed value is fine; do NOT flag stylistic preferences (newtypes over &str, tuples over structs). No escape hatch means pass."
+rubric = "Fail ONLY for an actual escape hatch (any, Any, interface{}, an untyped dynamic value) used where a concrete type was available. A string or JSON boundary parsed into a typed value is fine; do NOT flag stylistic preferences (newtypes over &str, tuples over structs). Respect what the language can actually express: never demand a type the language lacks - GDScript has no nested generic containers (no Dictionary[String, Array[String]]), typed arrays are one level deep, and Dictionary is not generically typed - and never suggest a workaround that changes runtime behavior. No escape hatch means pass."
 
 [[dimension]]
 id = "comments"

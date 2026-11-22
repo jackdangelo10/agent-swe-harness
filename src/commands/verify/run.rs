@@ -55,8 +55,25 @@ pub fn run(workspace: &str, config: &HarnessConfig) -> Result<bool> {
 /// The record is keyed to the lane's tip SHA, so rebasing or amending the lane (a new SHA) leaves
 /// the merge gate with no record and forces re-verification. The lane's files are not in the main
 /// ledger, so every dimension is judged (no deterministic-skip).
-pub fn lane(workspace: &str, config: &HarnessConfig, reference: &str) -> Result<bool> {
+pub fn lane(workspace: &str, config: &HarnessConfig, reference: &str, waive: Option<&str>) -> Result<bool> {
+    // A sanctioned override: seal the lane passed without the swarm, recording the reason in the
+    // lane record so the waiver is auditable, for a change the gate will not converge on.
+    if let Some(reason) = waive {
+        let sha = git_rev_parse(reference, config.repo_root())?;
+        seal_lane(workspace, &sha, &[PrincipleVerdict { id: "waived".to_string(), verdict: Verdict::Pass, evidence: reason.to_string() }])?;
+        println!("verify lane {reference}: WAIVED - {reason}");
+        return Ok(true);
+    }
     lane_with(workspace, config, reference, judge)
+}
+
+/// The short name of the branch currently checked out in `repo` (or `HEAD` when detached).
+fn git_current_branch(repo: &Path) -> Result<String> {
+    let output = Command::new("git").current_dir(repo).args(["rev-parse", "--abbrev-ref", "HEAD"]).output().context("running git rev-parse --abbrev-ref HEAD")?;
+    if !output.status.success() {
+        bail!("could not resolve the current branch");
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 /// `lane` with the judging step injected, so the non-empty orchestration is testable without
@@ -69,6 +86,12 @@ fn lane_with(
 ) -> Result<bool> {
     let repo = config.repo_root();
     let sha = git_rev_parse(reference, repo)?;
+    // Guard against a false pass: run from inside the lane's own worktree, `git diff HEAD...<ref>`
+    // compares the branch against itself and seals an empty pass. If the lane branch IS the branch
+    // checked out here, refuse - verify lane belongs in the checkout you will merge into.
+    if git_current_branch(repo)? == reference {
+        bail!("verify lane: you are on the lane branch '{reference}' - run it from the checkout you will merge INTO, not the lane's own worktree. Use --waive \"<reason>\" to override deliberately.");
+    }
     let diff = lane_diff(reference, repo)?;
     if diff.trim().is_empty() {
         // An empty lane has nothing to fail; seal a passing record so the merge gate admits it
@@ -366,7 +389,7 @@ mod tests {
         let mut config = HarnessConfig::default();
         config.base_dir = repo.clone();
         let workspace = repo.join("ai_workspace");
-        assert!(lane(workspace.to_str().unwrap(), &config, "lane").expect("lane"));
+        assert!(lane(workspace.to_str().unwrap(), &config, "lane", None).expect("lane"));
         // Exactly one passing lane record was sealed, keyed to the tip.
         let lanes = repo.join("ai_workspace/verification/lanes");
         assert_eq!(std::fs::read_dir(&lanes).map(Iterator::count).unwrap_or(0), 1);
@@ -396,6 +419,20 @@ mod tests {
         // A lane record was sealed for the tip.
         let lanes = repo.join("ai_workspace/verification/lanes");
         assert_eq!(std::fs::read_dir(&lanes).map(Iterator::count).unwrap_or(0), 1);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// Running verify lane from inside the lane's own worktree is refused, not sealed as empty.
+    #[test]
+    fn lane_refuses_from_inside_the_lane_worktree() {
+        let repo = std::env::temp_dir().join(format!("swe-harness-onlane-{}", std::process::id()));
+        init_test_repo(&repo);
+        git_in(&repo, &["checkout", "-q", "-b", "lane"]);
+        let mut config = HarnessConfig::default();
+        config.base_dir = repo.clone();
+        let workspace = repo.join("ai_workspace");
+        let stub = |_: &str, _: usize, _: usize, _: &HarnessConfig, _: bool| Ok(Vec::new());
+        assert!(lane_with(workspace.to_str().unwrap(), &config, "lane", stub).is_err());
         let _ = std::fs::remove_dir_all(&repo);
     }
 }
