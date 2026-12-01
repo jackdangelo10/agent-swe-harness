@@ -11,7 +11,7 @@
 //! Dimensions the deterministic checker already proves are auto-passed when `check --changed` is
 //! clean; any agent error fails the whole run, so a strict gate never seals a partial result.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 
@@ -190,15 +190,22 @@ fn git_diff(touched: &[String], repo: &Path) -> Result<String> {
 /// is judged rather than invisible. A missing path simply matches nothing, so a repo without one of
 /// the record dirs is handled, not errored.
 fn diff_of(paths: &[String], repo: &Path) -> Result<String> {
+    // Drop any path outside the work tree first: git aborts the whole `diff` command on a single
+    // out-of-tree pathspec, and the session touches files beyond the repo (the auto-memory note,
+    // scratch files). Without this the gate can never verify and the Stop hook wedges the session.
+    let paths = paths_in_work_tree(paths, repo);
+    if paths.is_empty() {
+        return Ok(String::new());
+    }
     let mut out = String::new();
     // Tracked modifications across the paths.
-    let tracked = Command::new("git").current_dir(repo).args(["diff", "HEAD", "--"]).args(paths).output().context("running git diff")?;
+    let tracked = Command::new("git").current_dir(repo).args(["diff", "HEAD", "--"]).args(&paths).output().context("running git diff")?;
     if !tracked.status.success() {
         bail!("git diff HEAD failed: {}", String::from_utf8_lossy(&tracked.stderr).trim());
     }
     out.push_str(&String::from_utf8_lossy(&tracked.stdout));
     // New (untracked, not gitignored) files under the paths, each shown as an addition.
-    let listed = Command::new("git").current_dir(repo).args(["ls-files", "--others", "--exclude-standard", "--"]).args(paths).output().context("listing untracked files")?;
+    let listed = Command::new("git").current_dir(repo).args(["ls-files", "--others", "--exclude-standard", "--"]).args(&paths).output().context("listing untracked files")?;
     for file in String::from_utf8_lossy(&listed.stdout).lines() {
         // --no-index exits non-zero when the files differ (always, vs /dev/null), so take stdout as-is.
         if let Ok(added) = Command::new("git").current_dir(repo).args(["diff", "--no-index", "--", "/dev/null", file]).output() {
@@ -206,6 +213,45 @@ fn diff_of(paths: &[String], repo: &Path) -> Result<String> {
         }
     }
     Ok(out)
+}
+
+/// Keep only the paths that live inside `repo`'s git work tree, so `git diff` is never handed an
+/// out-of-tree pathspec (which would abort the whole command). When the repo root cannot be
+/// resolved (not a git repo), the paths are left as-is for git to handle.
+fn paths_in_work_tree(paths: &[String], repo: &Path) -> Vec<String> {
+    let root = match work_tree_root(repo).and_then(|root| std::fs::canonicalize(root).ok()) {
+        Some(root) => root,
+        None => return paths.to_vec(),
+    };
+    paths.iter().filter(|path| resolves_under(path, repo, &root)).cloned().collect()
+}
+
+/// The absolute work-tree root of `repo`, or `None` when it is not a git repo.
+fn work_tree_root(repo: &Path) -> Option<PathBuf> {
+    let output = Command::new("git").current_dir(repo).args(["rev-parse", "--show-toplevel"]).output().ok()?;
+    output.status.success().then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+}
+
+/// Whether `path` (relative to `repo`, or absolute) resolves to somewhere under `root`.
+///
+/// Checks the longest existing ancestor, so a deleted or not-yet-created in-repo file still counts,
+/// and a `..` path that escapes the repo (or an absolute path outside it) is excluded.
+fn resolves_under(path: &str, repo: &Path, root: &Path) -> bool {
+    let candidate = if Path::new(path).is_absolute() { PathBuf::from(path) } else { repo.join(path) };
+    canonical_existing_ancestor(&candidate).map(|ancestor| ancestor.starts_with(root)).unwrap_or(false)
+}
+
+/// Canonicalize the longest existing prefix of `path`, normalizing symlinks and `..` in it, so a
+/// path whose final components do not exist yet still resolves to a real location.
+fn canonical_existing_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut current = Some(path);
+    while let Some(ancestor) = current {
+        if let Ok(canonical) = std::fs::canonicalize(ancestor) {
+            return Some(canonical);
+        }
+        current = ancestor.parent();
+    }
+    None
 }
 
 /// The durable `ai_workspace/` records (ADRs, registry, briefs) always shown to the agents.
@@ -420,6 +466,35 @@ mod tests {
         let lanes = repo.join("ai_workspace/verification/lanes");
         assert_eq!(std::fs::read_dir(&lanes).map(Iterator::count).unwrap_or(0), 1);
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// The diff path list keeps in-repo paths (relative and absolute) and drops ones outside it,
+    /// so a touched file beyond the work tree (an auto-memory note) never aborts `git diff`.
+    #[test]
+    fn paths_in_work_tree_drops_outside_paths() {
+        let repo = std::env::temp_dir().join(format!("swe-harness-intree-{}", std::process::id()));
+        init_test_repo(&repo);
+        let inside = repo.join("inside.rs");
+        std::fs::write(&inside, "fn a() {}").expect("write inside");
+        let outside = std::env::temp_dir().join(format!("swe-harness-outside-{}.md", std::process::id()));
+        std::fs::write(&outside, "note").expect("write outside");
+        let paths = vec![
+            "ai_workspace/adr".to_string(),
+            inside.to_string_lossy().to_string(),
+            outside.to_string_lossy().to_string(),
+        ];
+        let kept = paths_in_work_tree(&paths, &repo);
+        assert!(kept.iter().any(|path| path.contains("ai_workspace/adr")), "relative path kept");
+        assert!(kept.iter().any(|path| path.contains("inside.rs")), "in-repo absolute path kept");
+        assert!(!kept.iter().any(|path| path.contains("outside")), "out-of-repo path dropped");
+        // A `..` escape is dropped; a not-yet-existing in-repo path is kept (its ancestor resolves).
+        assert!(paths_in_work_tree(&["../escape.rs".to_string()], &repo).is_empty(), "../ escape dropped");
+        assert!(
+            paths_in_work_tree(&["ai_workspace/new.md".to_string()], &repo).contains(&"ai_workspace/new.md".to_string()),
+            "a new in-repo path is kept"
+        );
+        let _ = std::fs::remove_dir_all(&repo);
+        let _ = std::fs::remove_file(&outside);
     }
 
     /// Running verify lane from inside the lane's own worktree is refused, not sealed as empty.
