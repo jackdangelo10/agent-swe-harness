@@ -277,3 +277,12 @@ surface = "plan"
 languages = ["*"]
 statement = "After fetching external context to understand a domain concept the user did not know, offer to record it in docs/glossary/<topic>/ as a short entry: what it is, why it mattered here, and the non-obvious part."
 rationale = "Knowledge memory, the human-facing counterpart to the concept registry: understanding learned once is otherwise thrown away and re-researched. This is a nudge, not a gate — nothing blocks on a missing entry."
+
+[[rule]]
+id = "constant_scope"
+title = "Keep constants at the right scope"
+tier = "advisory"
+surface = "edit"
+languages = ["*"]
+statement = "Put constants that represent project-level choices in project configuration. Keep module-specific information and behavior constants with the module that owns them; do not expose implementation details as configuration unless users need to choose them."
+rationale = "Configuration should expose choices the project needs to tune, while implementation details should remain local and easy to change with the code that uses them. This is guidance, not a gate."

@@ -63,5 +63,6 @@ under `ai_workspace/`, never in source, `docs/`, or the repo root.
 ## Advisory (knowledge capture)
 
 - **Capture what you learned in the glossary** - *advisory* - After fetching external context to understand a domain concept the user did not know, offer to record it in docs/glossary/<topic>/ as a short entry: what it is, why it mattered here, and the non-obvious part.
+- **Keep constants at the right scope** - *advisory* - Put constants that represent project-level choices in project configuration. Keep module-specific information and behavior constants with the module that owns them; do not expose implementation details as configuration unless users need to choose them.
 
 <!-- generated for Claude Code -->
