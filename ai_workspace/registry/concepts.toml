@@ -214,5 +214,5 @@ invariants = ["model choice is applied before a request", "classification is exp
 name = "EfficiencyInstall"
 kind = "process"
 location = "src/commands/efficiency/"
-purpose = "Installs and upgrades the efficiency plugin through init while preserving customized assets and reporting client compatibility."
-invariants = ["only unchanged managed files are upgraded", "existing user settings are preserved", "installed does not imply loaded", "state lives under ai_workspace/efficiency"]
+purpose = "Installs and upgrades the efficiency plugin and missing native defaults through init while preserving customized assets and reporting client compatibility."
+invariants = ["only unchanged managed files are upgraded", "existing settings values are preserved", "only unchanged installer-owned defaults are removed on uninstall", "installed does not imply loaded", "state lives under ai_workspace/efficiency"]

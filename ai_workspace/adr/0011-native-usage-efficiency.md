@@ -38,6 +38,11 @@ Use native autoCompactWindow defaults and durable handoffs for topic transitions
 Never automatically clear on a heuristic topic classification. Provide a new-topic
 command after a handoff; respect the client API's terminal-only replacement limit.
 
+Use Claude Code's `attribution.commit` and `attribution.pr` settings to suppress
+default commit and pull request attribution when absent. Set `attribution.sessionUrl`
+to false when absent. Preserve explicit project choices and track these defaults
+with the same reversible ownership state as other settings installed by init.
+
 Track installer-owned asset contents under ai_workspace/efficiency so rerunning
 init updates unmodified assets and preserves modified files. Do not overwrite
 existing model or context settings. Report installed/validated versus active

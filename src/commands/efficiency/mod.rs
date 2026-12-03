@@ -1,4 +1,4 @@
-//! Install, upgrade, and remove the native efficiency policy without clobbering customizations.
+//! Install the native efficiency policy and Claude attribution defaults without clobbering customizations.
 
 mod assets;
 mod compatibility;
@@ -23,7 +23,7 @@ struct InstallState {
     settings: BTreeMap<String, Value>,
 }
 
-/// Install current templates and defaults, preserving edits and reporting activation separately.
+/// Install current templates, context defaults, and missing attribution fields without overriding user choices.
 pub fn install(base: &Path) -> Result<()> {
     let mut state = load_state(base)?;
     // Update only absent assets or assets that still equal the previous managed version.
@@ -50,13 +50,14 @@ pub fn install(base: &Path) -> Result<()> {
         object.insert("autoCompactWindow".into(), value.clone());
         state.settings.insert("autoCompactWindow".into(), value);
     }
+    install_missing_attribution(object, &mut state.settings);
     write(&path, &format!("{}\n", serde_json::to_string_pretty(&settings)?))?;
     write(&base.join(INSTALL_STATE), &serde_json::to_string_pretty(&state)?)?;
     compatibility::report(base);
     Ok(())
 }
 
-/// Remove only unchanged managed plugin assets and defaults; keep handoffs and customizations.
+/// Remove unchanged managed assets and settings; keep handoffs, user settings, and customizations.
 pub fn uninstall(base: &Path) -> Result<()> {
     let state = load_state(base)?;
     for (relative, content) in &state.files {
@@ -73,11 +74,7 @@ pub fn uninstall(base: &Path) -> Result<()> {
     if let Some(text) = read_optional(&path)? {
         let mut settings: Value = serde_json::from_str(&text)?;
         let object = settings.as_object_mut().context("Claude settings must be an object")?;
-        for (key, value) in state.settings {
-            if key == "autoCompactWindow" && object.get(&key) == Some(&value) {
-                object.remove(&key);
-            }
-        }
+        remove_owned_settings(object, state.settings);
         if object.is_empty() {
             std::fs::remove_file(&path)?;
         } else {
@@ -93,6 +90,51 @@ pub fn uninstall(base: &Path) -> Result<()> {
     }
     remove_empty(&base.join(STATE_DIR))?;
     Ok(())
+}
+
+/// Add only absent Claude attribution fields and record each value for safe uninstall.
+fn install_missing_attribution(
+    settings: &mut serde_json::Map<String, Value>,
+    owned: &mut BTreeMap<String, Value>,
+) {
+    let attribution = settings.entry("attribution").or_insert_with(|| json!({}));
+    let Some(attribution) = attribution.as_object_mut() else {
+        return;
+    };
+    for (field, value) in [
+        ("commit", json!("")),
+        ("pr", json!("")),
+        ("sessionUrl", json!(false)),
+    ] {
+        if !attribution.contains_key(field) {
+            attribution.insert(field.into(), value.clone());
+            owned.insert(format!("attribution.{field}"), value);
+        }
+    }
+}
+
+/// Remove unchanged installer-owned settings while preserving project edits.
+fn remove_owned_settings(
+    settings: &mut serde_json::Map<String, Value>,
+    owned: BTreeMap<String, Value>,
+) {
+    for (key, value) in owned {
+        if key == "autoCompactWindow" && settings.get(&key) == Some(&value) {
+            settings.remove(&key);
+        } else if let Some(field) = key.strip_prefix("attribution.") {
+            let remove_attribution = if let Some(Value::Object(attribution)) = settings.get_mut("attribution") {
+                if attribution.get(field) == Some(&value) {
+                    attribution.remove(field);
+                }
+                attribution.is_empty()
+            } else {
+                false
+            };
+            if remove_attribution {
+                settings.remove("attribution");
+            }
+        }
+    }
 }
 
 /// Read ownership state; malformed state must never authorize overwriting files.
