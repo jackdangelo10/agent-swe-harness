@@ -40,6 +40,7 @@ pub fn run(args: &UninstallArgs) -> Result<bool> {
     let base = &args.dir;
     // Reverse the hook merge in settings.json.
     uninstall_hooks(base)?;
+    crate::commands::efficiency::uninstall(base)?;
     // Remove the scaffold files, guarding hand-owned agent docs.
     for relative in managed_files() {
         remove_managed(base, relative)?;

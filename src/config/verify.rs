@@ -17,6 +17,15 @@ pub struct VerifyConfig {
     /// Most agents running at once, to keep per-review cost predictable.
     #[serde(default = "default_concurrency")]
     pub concurrency: usize,
+    /// One-pass model for small changes; explicit project setting, independent of dimension defaults.
+    #[serde(default = "default_small_model")]
+    pub small_change_model: String,
+    /// Maximum headless reviewer turns, including structured-output retries.
+    #[serde(default = "default_max_turns")]
+    pub max_turns: usize,
+    /// API-dollar estimate bound per headless reviewer, not a subscription-quota percentage.
+    #[serde(default = "default_max_budget")]
+    pub max_budget_usd: f64,
     /// At or under both small thresholds, one agent judges every dimension.
     #[serde(default = "default_small_files")]
     pub small_change_files: usize,
@@ -43,6 +52,9 @@ impl Default for VerifyConfig {
         Self {
             max_agents: default_max_agents(),
             concurrency: default_concurrency(),
+            small_change_model: default_small_model(),
+            max_turns: default_max_turns(),
+            max_budget_usd: default_max_budget(),
             small_change_files: default_small_files(),
             small_change_lines: default_small_lines(),
             large_change_files: default_large_files(),
@@ -55,12 +67,12 @@ impl Default for VerifyConfig {
 
 /// The default hard cap on verification agents for one change.
 fn default_max_agents() -> usize {
-    13
+    3
 }
 
 /// The default number of verification agents running at once.
 fn default_concurrency() -> usize {
-    4
+    2
 }
 
 /// The default file count at or under which a change is small.
@@ -88,6 +100,21 @@ fn default_true() -> bool {
     true
 }
 
+/// Routine model for a small review; difficult findings can request a separate reasoning review.
+fn default_small_model() -> String {
+    "sonnet".to_string()
+}
+
+/// Two turns permit a structured-output response without an open-ended review loop.
+fn default_max_turns() -> usize {
+    2
+}
+
+/// Half a dollar in API-equivalent accounting per headless review.
+fn default_max_budget() -> f64 {
+    0.5
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,8 +123,8 @@ mod tests {
     #[test]
     fn defaults_match_the_skill() {
         let config = VerifyConfig::default();
-        assert_eq!(config.max_agents, 13);
-        assert_eq!(config.concurrency, 4);
+        assert_eq!(config.max_agents, 3);
+        assert_eq!(config.concurrency, 2);
         assert_eq!(config.small_change_files, 2);
         assert_eq!(config.large_change_lines, 400);
         assert!(config.skip_deterministically_confirmed);
@@ -110,7 +137,7 @@ mod tests {
         let toml = "concurrency = 2\n[models]\nabstraction = \"opus\"\n";
         let config: VerifyConfig = toml::from_str(toml).expect("parse");
         assert_eq!(config.concurrency, 2);
-        assert_eq!(config.max_agents, 13);
+        assert_eq!(config.max_agents, 3);
         assert_eq!(config.models.get("abstraction").map(String::as_str), Some("opus"));
     }
 }

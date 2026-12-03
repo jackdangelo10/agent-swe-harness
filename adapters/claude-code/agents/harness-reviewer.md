@@ -1,6 +1,8 @@
 ---
 name: harness-reviewer
 description: Judgment-layer reviewer for the swe-harness. Use after a non-trivial change to judge the design (right abstraction, reuse, extensibility, organization, comment quality) that the deterministic checks and linters cannot decide, and to forward abstraction ambiguity to the user rather than resolving it silently.
+model: sonnet
+maxTurns: 12
 tools: Read, Grep, Glob, Bash
 ---
 

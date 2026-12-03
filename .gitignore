@@ -16,6 +16,7 @@
 ai_workspace/scratch/
 ai_workspace/history/
 ai_workspace/verification/
+ai_workspace/efficiency/
 
 # Secrets and credentials (enforced by the harness `[secrets]` check)
 .env

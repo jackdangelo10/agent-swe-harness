@@ -202,3 +202,17 @@ kind = "type"
 location = "src/commands/verify/dimensions.rs"
 purpose = "One verification dimension loaded from rules/verify_dimensions.toml: id, rubric, model, may_block, and whether the deterministic check already confirms it. The shared rubric source for verify run and the skill."
 invariants = ["a deterministically-confirmed dimension is auto-passed only when check --changed is clean"]
+
+[[concept]]
+name = "EfficiencyPolicy"
+kind = "integration"
+location = "adapters/claude-code/efficiency/"
+purpose = "Native Claude Code runtime plugin that routes requests by role, bounds reasoning and delegation, records usage, and preserves handoffs across context transitions."
+invariants = ["model choice is applied before a request", "classification is explicit rather than a paid classifier", "limits never manufacture successful work", "topic resets require a durable handoff", "native permission checks remain in place"]
+
+[[concept]]
+name = "EfficiencyInstall"
+kind = "process"
+location = "src/commands/efficiency/"
+purpose = "Installs and upgrades the efficiency plugin through init while preserving customized assets and reporting client compatibility."
+invariants = ["only unchanged managed files are upgraded", "existing user settings are preserved", "installed does not imply loaded", "state lives under ai_workspace/efficiency"]

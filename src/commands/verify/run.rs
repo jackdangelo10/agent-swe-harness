@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 
+use super::review_plan::{cluster_dimensions, cluster_model, validate_coverage};
+
 use anyhow::{bail, Context, Result};
 
 use crate::config::HarnessConfig;
@@ -118,13 +120,16 @@ fn lane_with(
 /// Judge a diff across the dimensions and return the verdicts, auto-passing the deterministically
 /// confirmed ones when `check_clean` is set. Shared by `verify run` and `verify lane`.
 fn judge(diff: &str, files: usize, lines: usize, config: &HarnessConfig, check_clean: bool) -> Result<Vec<PrincipleVerdict>> {
+    if config.verify.max_agents == 0 || config.verify.concurrency == 0 {
+        bail!("verify max_agents and concurrency must be positive");
+    }
     let dims = dimensions::load(Path::new(DIMENSIONS_PATH))?;
     let (confirmed, to_judge): (Vec<&Dimension>, Vec<&Dimension>) =
         dims.iter().partition(|dim| check_clean && dim.deterministically_confirmed);
     // Cluster the dimensions by change size and judge each cluster with a sandboxed agent.
     let clusters = cluster_dimensions(&to_judge, files, lines, config);
     let sandbox = Sandbox::create()?;
-    let mut verdicts = run_clusters(&clusters, diff, config, sandbox.path())?;
+    let mut verdicts = run_clusters(&clusters, diff, config, sandbox.path(), files <= config.verify.small_change_files && lines <= config.verify.small_change_lines)?;
     // Record an auto-pass for every dimension the mechanical check already proved.
     for dim in confirmed {
         verdicts.push(PrincipleVerdict {
@@ -133,6 +138,7 @@ fn judge(diff: &str, files: usize, lines: usize, config: &HarnessConfig, check_c
             evidence: "deterministic check passed clean".to_string(),
         });
     }
+    validate_coverage(&dims.iter().collect::<Vec<_>>(), &verdicts)?;
     Ok(verdicts)
 }
 
@@ -298,45 +304,26 @@ fn count_numstat(text: &str) -> (usize, usize) {
     (files, lines)
 }
 
-/// Group the dimensions into agent clusters by change size: one combined agent for a small change,
-/// one agent per dimension for a large one, and about `concurrency` clusters in between.
-fn cluster_dimensions<'a>(dims: &[&'a Dimension], files: usize, lines: usize, config: &HarnessConfig) -> Vec<Vec<&'a Dimension>> {
-    let verify = &config.verify;
-    if dims.is_empty() {
-        return Vec::new();
-    }
-    // Small: a single agent judges every dimension.
-    if files <= verify.small_change_files && lines <= verify.small_change_lines {
-        return vec![dims.to_vec()];
-    }
-    // Large (or a new subsystem): one agent per dimension.
-    if files > verify.large_change_files || lines > verify.large_change_lines {
-        return dims.iter().map(|dim| vec![*dim]).collect();
-    }
-    // Medium: about `concurrency` clusters.
-    let groups = verify.concurrency.max(1).min(dims.len());
-    let per = dims.len().div_ceil(groups);
-    dims.chunks(per).map(<[&Dimension]>::to_vec).collect()
-}
-
 /// Judge each cluster with one sandboxed agent, capped at the concurrency and agent budget, in
 /// waves. Any agent error fails the whole run.
-fn run_clusters(clusters: &[Vec<&Dimension>], diff: &str, config: &HarnessConfig, sandbox: &Path) -> Result<Vec<PrincipleVerdict>> {
+fn run_clusters(clusters: &[Vec<&Dimension>], diff: &str, config: &HarnessConfig, sandbox: &Path, small: bool) -> Result<Vec<PrincipleVerdict>> {
     let concurrency = config.verify.concurrency.max(1);
     // The repo root to read on-disk context (concepts.toml, the ADR list) from for the agents.
     let repo = config.repo_root();
-    // Respect the hard agent cap on the number of clusters.
-    let capped = &clusters[..clusters.len().min(config.verify.max_agents)];
+    // Clustering already applied the cap while retaining every dimension.
+    let capped = clusters;
     let mut verdicts = Vec::new();
     for wave in capped.chunks(concurrency) {
         let (sender, receiver) = mpsc::channel();
         // A scoped thread per agent in this wave; the scope joins them before the loop continues.
+        let models: Vec<String> = wave.iter().map(|cluster| {
+            if small { Ok(config.verify.small_change_model.clone()) } else { cluster_model(cluster, config).map(str::to_string) }
+        }).collect::<Result<_>>()?;
         std::thread::scope(|scope| {
-            for cluster in wave {
+            for (cluster, model) in wave.iter().zip(models) {
                 let sender = sender.clone();
-                let model = cluster_model(cluster, config).to_string();
                 scope.spawn(move || {
-                    let _ = sender.send(judge_cluster(cluster, &model, diff, sandbox, repo));
+                    let _ = sender.send(judge_cluster(cluster, &model, diff, sandbox, repo, config));
                 });
             }
         });
@@ -349,37 +336,12 @@ fn run_clusters(clusters: &[Vec<&Dimension>], diff: &str, config: &HarnessConfig
     Ok(verdicts)
 }
 
-/// The strongest model among a cluster's dimensions, so a cluster is judged by the model its
-/// hardest dimension warrants.
-fn cluster_model<'a>(cluster: &[&'a Dimension], config: &'a HarnessConfig) -> &'a str {
-    cluster
-        .iter()
-        .map(|dim| dim.effective_model(&config.verify.models))
-        .max_by_key(|model| model_rank(model))
-        .unwrap_or("haiku")
-}
-
-/// Rank models so the strongest can be chosen for a cluster: opus > sonnet > anything else.
-fn model_rank(model: &str) -> u8 {
-    if model.contains("opus") {
-        3
-    } else if model.contains("sonnet") {
-        2
-    } else {
-        1
-    }
-}
-
 /// Judge one cluster of dimensions with a single sandboxed agent, requiring a verdict for each.
-fn judge_cluster(dims: &[&Dimension], model: &str, diff: &str, sandbox: &Path, repo: &Path) -> Result<Vec<PrincipleVerdict>> {
-    let stdout = agent::run_claude(&agent::build_prompt(dims, diff, repo), model, sandbox)?;
+fn judge_cluster(dims: &[&Dimension], model: &str, diff: &str, sandbox: &Path, repo: &Path, config: &HarnessConfig) -> Result<Vec<PrincipleVerdict>> {
+    let stdout = agent::run_claude(&agent::build_prompt(dims, diff, repo), model, sandbox, &config.verify)?;
     let verdicts = agent::parse_verdicts(&stdout)?;
-    // A strict gate seals nothing partial: every requested dimension must come back judged.
-    for dim in dims {
-        if !verdicts.iter().any(|verdict| verdict.id == dim.id) {
-            bail!("no verdict returned for dimension {}", dim.id);
-        }
-    }
+    // Reject missing, repeated, or invented dimensions before any record can be sealed.
+    validate_coverage(dims, &verdicts)?;
     Ok(verdicts)
 }
 

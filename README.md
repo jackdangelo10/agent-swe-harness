@@ -116,3 +116,20 @@ set in `harness.config.toml`, e.g. `languages = ["gdscript"]` for a Godot projec
 Phases 0–5 are implemented and the harness passes its own rules (`check .` is clean,
 clippy-clean via `lint`), self-verified by its own swarm. Remaining checks and per-directory
 monorepo config are listed under `DESIGN.md` §12.
+
+## Claude usage controls
+
+Upgrade the binary with `cargo install --path . --force` from this checkout and
+rerun `swe-harness init .` in the project. Open Claude Code at the trusted project
+root or run `/reload-plugins`. Use `/harness-status` to confirm routing is active.
+The plugin requires Claude Code 2.1.334 or newer. Existing customized settings
+and templates take precedence. Review customized verification skills when upgrading.
+
+The default main model is Sonnet. Reader workers use Haiku. Reasoning workers
+use Opus or explicitly requested Fable, with eight premium requests per loop.
+The main conversation can request a bounded reasoning phase. Configure the
+plugin options through Claude Code. Request records and handoffs live under
+`ai_workspace/efficiency/`. New projects compact at 150,000 tokens. Use
+`/harness-compact` for earlier summarization and `/harness-new-topic` after
+saving a completed handoff. Terminal sessions can switch directly. Other
+clients display the saved handoff path and use their native new-chat control.

@@ -13,6 +13,7 @@ use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
 use super::dimensions::Dimension;
+use crate::config::VerifyConfig;
 use super::PrincipleVerdict;
 
 /// The JSON schema the agent's structured output is validated against, so the verdicts arrive in a
@@ -55,9 +56,14 @@ impl Drop for Sandbox {
 /// Run `claude -p` in the sandbox with the prompt on stdin (so a large diff never overflows the
 /// argument limit) and return its stdout. The sandbox working directory keeps the agent away from
 /// the repository and the harness hooks.
-pub fn run_claude(prompt: &str, model: &str, sandbox: &Path) -> Result<String> {
+pub fn run_claude(prompt: &str, model: &str, sandbox: &Path, config: &VerifyConfig) -> Result<String> {
+    if config.max_turns == 0 || !config.max_budget_usd.is_finite() || config.max_budget_usd <= 0.0 {
+        bail!("reviewer max_turns and max_budget_usd must be positive");
+    }
     let mut child = Command::new("claude")
         .args(["-p", "--output-format", "json", "--model", model, "--json-schema", VERDICT_SCHEMA])
+        .args(["--tools", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--setting-sources", "", "--disable-slash-commands"])
+        .args(["--max-turns", &config.max_turns.to_string(), "--max-budget-usd", &config.max_budget_usd.to_string()])
         .current_dir(sandbox)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -140,7 +146,10 @@ fn records_context(dims: &[&Dimension], repo: &Path) -> String {
 #[derive(Deserialize)]
 struct ClaudeOutput {
     /// The model's textual result: the schema-validated verdict JSON, as a string.
+    #[serde(default)]
     result: String,
+    #[serde(default)]
+    structured_output: Option<Verdicts>,
     /// Whether Claude itself reported an error.
     #[serde(default)]
     is_error: bool,
@@ -162,6 +171,7 @@ pub fn parse_verdicts(stdout: &str) -> Result<Vec<PrincipleVerdict>> {
     if outer.is_error {
         bail!("claude reported an error");
     }
+    if let Some(structured) = outer.structured_output { return Ok(structured.verdicts); }
     let inner = extract_json(outer.result.trim());
     let parsed: Verdicts = serde_json::from_str(&inner).with_context(|| format!("parsing the verdict schema from: {inner}"))?;
     Ok(parsed.verdicts)

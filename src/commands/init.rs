@@ -36,7 +36,7 @@ const REVIEWER_AGENT: &str = include_str!("../../adapters/claude-code/agents/har
 
 /// The transient, per-working-tree paths the scaffolded repo should gitignore.
 pub(crate) const GITIGNORE_ENTRIES: &[&str] =
-    &["ai_workspace/scratch/", "ai_workspace/history/", "ai_workspace/verification/"];
+    &["ai_workspace/scratch/", "ai_workspace/history/", "ai_workspace/verification/", "ai_workspace/efficiency/"];
 
 /// The static templates init writes: (repo-relative path, embedded content).
 const TEMPLATES: &[(&str, &str)] = &[
@@ -84,11 +84,30 @@ pub fn run(args: &InitArgs) -> Result<bool> {
     let base = &args.dir;
     // Write every static template, skipping anything already present.
     for (relative, content) in TEMPLATES {
+        // Upgrade only byte-identical templates from the preceding release.
+        let legacy = match *relative {
+            ".claude/skills/swe-verify/SKILL.md" => Some(17793919930880408620_u64),
+            ".claude/agents/harness-reviewer.md" => Some(4391643751262775160_u64),
+            "harness.config.toml" => Some(6798293367085532492_u64),
+            _ => None,
+        };
+        if let Some(expected) = legacy {
+            let path = base.join(relative);
+            if path.is_file() {
+                let old = std::fs::read(&path)?;
+                let fingerprint = old.iter().fold(0xcbf29ce484222325_u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3));
+                if fingerprint == expected {
+                    std::fs::write(path, content)?;
+                    continue;
+                }
+            }
+        }
         write_if_absent(base, relative, content)?;
     }
 
     // Install the hooks, falling back to the local overlay if settings.json already exists.
     install_hook_settings(base)?;
+    crate::commands::efficiency::install(base)?;
 
     // Ensure the transient workspace directories exist.
     for dir in ["ai_workspace/scratch", "ai_workspace/history"] {

@@ -22,6 +22,7 @@ mod dimensions;
 mod lane;
 mod ledger;
 mod run;
+mod review_plan;
 
 pub use lane::{merge_gate, seal_lane};
 pub use ledger::{changed_files, record_session_baseline, record_shell_changes, record_touched, touched_files};

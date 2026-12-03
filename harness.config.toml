@@ -252,9 +252,14 @@ tier = "judgment"
 
 [verify]
 # Hard cap on verification agents for one change (the full per-principle fan-out).
-max_agents = 13
+max_agents = 3
 # Most agents running at once. A small per-review budget keeps cost predictable.
-concurrency = 4
+concurrency = 2
+# Small reviews use one routine-model pass. Raise this explicitly for high-risk work.
+small_change_model = "sonnet"
+# Headless reviewer bounds; dollar estimates do not measure weekly subscription allowance.
+max_turns = 2
+max_budget_usd = 0.5
 # A change at or under BOTH thresholds is "small": one agent judges every
 # dimension instead of fanning out.
 small_change_files = 2

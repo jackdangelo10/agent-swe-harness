@@ -1,0 +1,60 @@
+{
+  "name": "harness-efficiency",
+  "version": "0.1.0",
+  "description": "Enforce bounded role-based model routing and durable context handoffs.",
+  "author": {
+    "name": "agent-swe-harness"
+  },
+  "license": "MIT",
+  "defaultEnabled": true,
+  "userConfig": {
+    "routine_model": {
+      "type": "string",
+      "title": "Routine model",
+      "default": "sonnet",
+      "description": "Routine model. Applied by the harness runtime policy."
+    },
+    "cheap_model": {
+      "type": "string",
+      "title": "Extraction model",
+      "default": "haiku",
+      "description": "Extraction model. Applied by the harness runtime policy."
+    },
+    "reasoning_model": {
+      "type": "string",
+      "title": "Reasoning model",
+      "default": "opus",
+      "description": "Reasoning model. Applied by the harness runtime policy."
+    },
+    "max_agents": {
+      "type": "number",
+      "title": "Workers per main turn",
+      "default": 4,
+      "description": "Workers per main turn. Applied by the harness runtime policy."
+    },
+    "concurrency": {
+      "type": "number",
+      "title": "Concurrent workers",
+      "default": 2,
+      "description": "Concurrent workers. Applied by the harness runtime policy."
+    },
+    "worker_requests": {
+      "type": "number",
+      "title": "Requests per worker",
+      "default": 24,
+      "description": "Requests per worker. Applied by the harness runtime policy."
+    },
+    "reasoning_requests": {
+      "type": "number",
+      "title": "Premium requests per loop",
+      "default": 8,
+      "description": "Premium requests per loop. Applied by the harness runtime policy."
+    },
+    "repeated_reads": {
+      "type": "number",
+      "title": "Consecutive identical reads",
+      "default": 3,
+      "description": "Consecutive identical reads. Applied by the harness runtime policy."
+    }
+  }
+}
