@@ -54,6 +54,37 @@ fn init_then_check_passes() {
     cleanup(&dir);
 }
 
+/// Every generated Claude command resolves the installed executable in a minimal POSIX shell.
+#[cfg(unix)]
+#[test]
+fn generated_hooks_run_without_cargo_on_path() {
+    let home = temp_dir("hook home");
+    let project = home.join("project");
+    let bin = home.join(".cargo/bin");
+    cleanup(&home);
+    std::fs::create_dir_all(&bin).expect("create Cargo bin directory");
+    std::os::unix::fs::symlink(binary(), bin.join("swe-harness")).expect("install test binary");
+    assert!(Command::new(binary()).arg("init").arg(&project).status().unwrap().success());
+    let text = std::fs::read_to_string(project.join(".claude/settings.json")).unwrap();
+    let settings: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut count = 0;
+    for entries in settings["hooks"].as_object().unwrap().values() {
+        for entry in entries.as_array().unwrap() {
+            for hook in entry["hooks"].as_array().unwrap() {
+                let command = hook["command"].as_str().unwrap();
+                let result = Command::new("/bin/sh")
+                    .env_clear().env("HOME", &home).env("PATH", "/usr/bin:/bin")
+                    .current_dir(&project).arg("-c").arg(format!("{command} --help"))
+                    .output().expect("run generated hook");
+                assert!(result.status.success(), "{command}: {}", String::from_utf8_lossy(&result.stderr));
+                count += 1;
+            }
+        }
+    }
+    assert_eq!(count, 5);
+    cleanup(&home);
+}
+
 #[test]
 fn uninstall_reverses_init() {
     // Scaffold, then uninstall, and confirm the harness files are gone.

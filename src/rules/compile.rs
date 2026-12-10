@@ -94,7 +94,12 @@ fn may_overwrite(name: &str) -> Result<bool> {
         return Ok(true);
     }
     let existing = std::fs::read_to_string(name).with_context(|| format!("reading {name}"))?;
-    Ok(existing.contains(GENERATED_MARKER))
+    Ok(is_generated(&existing))
+}
+
+/// Whether a doc's text carries the generated marker, so regenerating it loses nothing hand-written.
+pub fn is_generated(text: &str) -> bool {
+    text.contains(GENERATED_MARKER)
 }
 
 /// Render every agent doc, returning each filename and its content.
@@ -137,11 +142,13 @@ fn render(set: &RuleSet, config: &HarnessConfig, target: Target) -> String {
 /// Read and concatenate the project's extra doc sections, verbatim, under their own content.
 ///
 /// Each file in config `[docs] append` is included as-is (the repo structures its own
-/// headings). A file that cannot be read is reported rather than silently skipped.
+/// headings), resolved relative to the config's directory. A file that cannot be read is
+/// reported rather than silently skipped.
 fn project_sections(config: &HarnessConfig) -> String {
     let mut out = String::new();
     for path in &config.docs.append {
-        match std::fs::read_to_string(path) {
+        // Resolve against the config's directory, so compiling for another directory finds them.
+        match std::fs::read_to_string(config.repo_root().join(path)) {
             Ok(content) => {
                 out.push('\n');
                 out.push_str(content.trim_end());

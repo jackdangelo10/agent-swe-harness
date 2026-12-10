@@ -37,8 +37,7 @@ cd /path/to/your-repo && swe-harness init .
 
 Then open the repo in Claude Code, **trust the workspace**, and run `/hooks` to confirm.
 
-> Prerequisite: [Rust](https://rustup.rs) (`rustup`, not `brew install rust`). The hooks call
-> a bare `swe-harness`, so it must be on PATH — `cargo install` handles that.
+> Prerequisite: [Rust](https://rustup.rs) (`rustup`, not `brew install rust`). Generated Claude hooks also search Cargo’s bin directory when the hook shell starts with a minimal PATH.
 
 ## Enforcement model (in one breath)
 
@@ -78,6 +77,7 @@ swe-harness deps <crates|npm|pypi> <pkg>   # latest version from the registry
 swe-harness rules compile                  # regenerate CLAUDE.md / AGENTS.md
 swe-harness verify status                  # the verification gate's current reading
 swe-harness baseline update                # freeze today's rule hits (the adoption ratchet)
+swe-harness offload status | exec | task   # send mechanical work to cheaper tools or no model
 swe-harness hook <post-edit|pre-tool-use|stop|session-start>   # the Claude Code hook handlers
 ```
 
@@ -122,8 +122,10 @@ monorepo config are listed under `DESIGN.md` §12.
 Upgrade the binary with `cargo install --path . --force` from this checkout and
 rerun `swe-harness init .` in the project. Open Claude Code at the trusted project
 root or run `/reload-plugins`. Use `/harness-status` to confirm routing is active.
-The plugin requires Claude Code 2.1.334 or newer. Existing customized settings
-and templates take precedence. Review customized verification skills when upgrading.
+The plugin requires Claude Code 2.1.334 or newer. Rerunning `init` upgrades any
+harness file still identical to a version an earlier release installed, keeps every
+file the project edited (and says which), and recompiles generated `CLAUDE.md` /
+`AGENTS.md` from the repo's own rules and config; a second run changes nothing.
 
 The default main model is Sonnet. Reader workers use Haiku. Reasoning workers
 use Opus or explicitly requested Fable, with eight premium requests per loop.
@@ -133,3 +135,30 @@ plugin options through Claude Code. Request records and handoffs live under
 `/harness-compact` for earlier summarization and `/harness-new-topic` after
 saving a completed handoff. Terminal sessions can switch directly. Other
 clients display the saved handoff path and use their native new-chat control.
+
+## Offloading mechanical work
+
+`swe-harness offload` keeps Claude usage for design, debugging, and real coding by sending
+work no model can get wrong somewhere cheaper. Claude is told about it through the generated
+rules and decides which tasks qualify.
+
+```
+swe-harness offload status                           # which tools are installed and usable
+swe-harness offload exec -- cargo test               # no model: run, wait, print exit status + log tail
+swe-harness offload task draft "..." --input d.txt   # commit / PR / report text from inputs
+swe-harness offload task digest "..." --input log    # summarize a long log
+swe-harness offload task move "..."                  # file moves and renames, references updated
+swe-harness offload task replace "..."               # an exact mechanical replacement
+```
+
+`task` tries the executors cheapest first and uses the first that is installed and succeeds:
+ollama (text only, once `[offload]` names a pulled model), Antigravity's `agy`, then codex.
+Any combination works: a tool that is missing or signed out is skipped, with the sign-in
+command shown. `--level low|medium|high` picks the model; Antigravity's is resolved from its
+live `agy models` list, so a renamed model needs no config change. Antigravity edits under a
+session-only allowlist of file-management commands and falls through to codex if it needs more. If none succeeds the command exits non-zero and Claude does the task itself.
+Text tasks run in an empty directory and cannot touch the repo. An edit executor that moves
+a git ref is a hard error, and whatever it changes faces the same verification gate as any
+other edit. Run git commands directly: they need no model and must pass the commit guards.
+There is no quota accounting; a tool that is out of quota fails and the next one is tried.
+Executors are configured under `[offload]` in `harness.config.toml` (ADR 0012).

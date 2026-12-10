@@ -1,7 +1,7 @@
 //! The harness's Claude Code hooks, and merging them into `.claude/settings.json`.
 //!
 //! `init` writes a fresh settings file when none exists and otherwise merges the hooks into
-//! the existing one, keeping the user's own hooks and settings and never duplicating on a
+//! the existing one, upgrading bare commands for minimal shell environments and keeping the user's own hooks and settings and never duplicating on a
 //! re-run. The merge also self-heals: a harness hook already present but whose matcher has
 //! drifted from the canonical set is reconciled in place, so an old install comes current on a
 //! plain re-run. `uninstall` reverses the merge. Keeping this in one module gives install and
@@ -19,15 +19,15 @@ const HARNESS_HOOKS: &[(&str, Option<&str>, &str)] = &[
     ("SessionStart", Some("startup|resume|clear"), "swe-harness hook session-start"),
 ];
 
-/// The substring that marks a command hook as the harness's own.
-const HARNESS_COMMAND: &str = "swe-harness hook";
+/// Preserve normal executable lookup and include the Cargo install directory for hook shells.
+const HOOK_PATH: &str = r#"PATH="${PATH:+$PATH:}${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}/bin""#;
 
 /// How a merge changed the settings.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MergeStats {
     /// Harness hooks that were absent and have been added.
     pub added: usize,
-    /// Harness hooks that were present but whose matcher drifted and has been reconciled.
+    /// Existing hook entries whose command or matcher was updated.
     pub healed: usize,
 }
 
@@ -48,8 +48,7 @@ pub fn fresh_settings() -> String {
 
 /// Merge the harness hooks into existing settings JSON.
 ///
-/// Returns the new text and how the merge changed it: hooks added, and harness hooks whose
-/// matcher had drifted from the canonical set and were reconciled. Both are zero when nothing
+/// Returns the new text and counts of hooks added and entries upgraded for command or matcher drift. Both are zero when nothing
 /// changed, so a re-run is idempotent. Errors only when the input is not a JSON object.
 pub fn merge(settings_json: &str) -> Result<(String, MergeStats)> {
     let mut settings: Value = serde_json::from_str(settings_json)?;
@@ -70,8 +69,7 @@ pub fn remove(settings_json: &str) -> Result<(String, usize)> {
     Ok((format!("{}\n", serde_json::to_string_pretty(&settings)?), removed))
 }
 
-/// Add each harness hook that is absent, and reconcile the matcher of one already present but
-/// drifted; return the counts of each.
+/// Add missing hooks and reconcile legacy commands and matchers in existing entries.
 fn merge_into(settings: &mut Value) -> MergeStats {
     let mut stats = MergeStats::default();
     let obj = match settings.as_object_mut() {
@@ -92,10 +90,20 @@ fn merge_into(settings: &mut Value) -> MergeStats {
             // Self-heal: a harness-owned entry whose matcher drifted (e.g. Bash -> Bash|PowerShell)
             // is brought to the canonical matcher. A mixed entry (shared with a user command) is
             // left alone so we never rewrite the matcher the user chose for their own hook.
+            let mut changed = false;
+            if let Some(children) = entry["hooks"].as_array_mut() {
+                for child in children {
+                    if child["type"] == "command" && child["command"].as_str() == Some(command) {
+                        child["command"] = json!(format!("{HOOK_PATH} {command}"));
+                        changed = true;
+                    }
+                }
+            }
             if is_harness_owned(entry) && !matcher_matches(entry, matcher) {
                 set_matcher(entry, matcher);
-                stats.healed += 1;
+                changed = true;
             }
+            stats.healed += usize::from(changed);
             continue;
         }
         array.push(hook_entry(matcher, command));
@@ -133,20 +141,45 @@ fn remove_from(settings: &mut Value) -> usize {
 
 /// Build a hook entry object for an event, with an optional matcher.
 fn hook_entry(matcher: &Option<&str>, command: &str) -> Value {
-    let inner = json!({ "type": "command", "command": command });
+    let inner = json!({ "type": "command", "command": format!("{HOOK_PATH} {command}") });
     match matcher {
         Some(matcher) => json!({ "matcher": matcher, "hooks": [inner] }),
         None => json!({ "hooks": [inner] }),
     }
 }
 
-/// Whether an event entry contains a command hook with exactly `command`.
+/// Whether an event entry invokes the given command, including supported executable paths.
 fn has_command(entry: &Value, command: &str) -> bool {
     entry
         .get("hooks")
         .and_then(Value::as_array)
-        .map(|hooks| hooks.iter().any(|h| h.get("command").and_then(Value::as_str) == Some(command)))
+        .map(|hooks| hooks.iter().any(|h| matches_command(h, command)))
         .unwrap_or(false)
+}
+
+/// Recognize direct invocations, including explicit executable paths kept from earlier installs.
+fn matches_command(hook: &Value, command: &str) -> bool {
+    let Some(actual) = hook["command"].as_str() else { return false };
+    if hook["type"] != "command" {
+        return false;
+    }
+    if actual == command {
+        return true;
+    }
+    if let Some(rest) = actual.strip_prefix(HOOK_PATH) {
+        return rest.strip_prefix(' ') == Some(command);
+    }
+    // An explicit path may be shell-quoted and must invoke the same subcommand.
+    let Some(args) = command.strip_prefix("swe-harness ") else { return false };
+    let Some(path) = actual.strip_suffix(args).and_then(|s| s.strip_suffix(' ')) else { return false };
+    let unquoted = path.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+        .or_else(|| path.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')));
+    let path = match unquoted {
+        Some(path) => path,
+        None if !path.contains(char::is_whitespace) => path,
+        None => return false,
+    };
+    path.ends_with("/swe-harness") && !path.contains([';', '|', '&', '<', '>', '`', '(', ')', '"', '\'', '\n'])
 }
 
 /// Whether every command hook in this entry is a harness command, so its matcher is ours to
@@ -158,7 +191,7 @@ fn is_harness_owned(entry: &Value) -> bool {
         .map(|hooks| {
             !hooks.is_empty()
                 && hooks.iter().all(|h| {
-                    h.get("command").and_then(Value::as_str).map(|c| c.contains(HARNESS_COMMAND)).unwrap_or(false)
+                    HARNESS_HOOKS.iter().any(|(_, _, command)| matches_command(h, command))
                 })
         })
         .unwrap_or(false)
@@ -190,7 +223,7 @@ fn is_harness_entry(entry: &Value) -> bool {
         .and_then(Value::as_array)
         .map(|hooks| {
             hooks.iter().any(|h| {
-                h.get("command").and_then(Value::as_str).map(|c| c.contains(HARNESS_COMMAND)).unwrap_or(false)
+                HARNESS_HOOKS.iter().any(|(_, _, command)| matches_command(h, command))
             })
         })
         .unwrap_or(false)
@@ -200,7 +233,7 @@ fn is_harness_entry(entry: &Value) -> bool {
 mod tests {
     use super::*;
 
-    /// A fresh settings document contains all three harness hooks and parses.
+    /// A fresh settings document contains the expected hook events and parses.
     #[test]
     fn fresh_settings_has_the_hooks() {
         let text = fresh_settings();
@@ -222,6 +255,39 @@ mod tests {
         assert!(again.is_noop(), "re-running changes nothing");
     }
 
+    /// Keep an explicitly configured binary when an existing consumer runs init again.
+    #[test]
+    fn merge_preserves_explicit_path() {
+        let command = r#""/custom install/bin/swe-harness" hook stop"#;
+        let old = json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}});
+        let (merged, stats) = merge(&old.to_string()).expect("merge");
+        let settings: Value = serde_json::from_str(&merged).expect("settings");
+        assert_eq!(stats.added, 4);
+        assert_eq!(settings["hooks"]["Stop"], old["hooks"]["Stop"]);
+    }
+
+    /// Every accepted spelling of a harness command is recognized, and look-alikes are not.
+    #[test]
+    fn matches_command_accepts_paths_and_rejects_lookalikes() {
+        let stop = "swe-harness hook stop";
+        let hook = |command: &str| json!({"type": "command", "command": command});
+        // The bare command, the PATH-prefixed form, and quoted or plain explicit paths match.
+        assert!(matches_command(&hook(stop), stop));
+        assert!(matches_command(&hook(&format!("{HOOK_PATH} {stop}")), stop));
+        assert!(matches_command(&hook("'/opt/my tools/swe-harness' hook stop"), stop));
+        assert!(matches_command(&hook("/usr/local/bin/swe-harness hook stop"), stop));
+        assert!(matches_command(&hook("${CLAUDE_PROJECT_DIR}/target/release/swe-harness hook stop"), stop));
+        // A different program, a different subcommand, or an unquoted path with spaces does not.
+        assert!(!matches_command(&hook("/usr/local/bin/other-tool hook stop"), stop));
+        assert!(!matches_command(&hook("/usr/local/bin/swe-harness hook post-edit"), stop));
+        assert!(!matches_command(&hook("/my tools/swe-harness hook stop"), stop));
+        // Shell metacharacters in the path could run something else first.
+        assert!(!matches_command(&hook("evil;/bin/swe-harness hook stop"), stop));
+        assert!(!matches_command(&hook("$(evil)/swe-harness hook stop"), stop));
+        // Only command hooks count.
+        assert!(!matches_command(&json!({"type": "prompt", "command": stop}), stop));
+    }
+
     /// A harness hook whose matcher drifted (old Bash-only PreToolUse) is reconciled, not duplicated.
     #[test]
     fn merge_heals_a_drifted_matcher() {
@@ -238,12 +304,13 @@ mod tests {
         assert!(merge(&merged).expect("re-merge").1.is_noop());
     }
 
-    /// A mixed entry (harness command sharing an entry with a user command) is never matcher-rewritten.
+    /// A mixed entry (harness command sharing an entry with a user command) keeps its matcher; only
+    /// the bare harness command in it is upgraded.
     #[test]
-    fn merge_leaves_mixed_entry_alone() {
+    fn merge_upgrades_command_but_keeps_matcher_in_mixed_entry() {
         let mixed = r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"swe-harness hook pre-tool-use"},{"type":"command","command":"my-guard"}]}]}}"#;
         let (merged, stats) = merge(mixed).expect("merge");
-        assert_eq!(stats.healed, 0, "a mixed entry is never healed");
+        assert_eq!(stats.healed, 1, "the bare command is upgraded");
         let value: Value = serde_json::from_str(&merged).expect("json");
         assert_eq!(value["hooks"]["PreToolUse"][0]["matcher"], "Bash", "user matcher preserved");
     }

@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::config::Level;
+
 /// Top-level CLI parser.
 #[derive(Debug, Parser)]
 #[command(name = "swe-harness", version, about = "Enforces the agent-swe-harness rule set.")]
@@ -41,12 +43,75 @@ pub enum Command {
     Hook(HookArgs),
     /// Drive the verification gate: fingerprint the change set and seal verdicts.
     Verify(VerifyArgs),
+    /// Route mechanical work to cheaper external tools, or run a command with no model.
+    Offload(OffloadArgs),
     /// Manage the per-rule, per-file baseline of grandfathered hits (the ratchet).
     Baseline(BaselineArgs),
     /// Emit the semantic graph (constructs per file) of the scanned source, as JSON.
     Graph(GraphArgs),
     /// Validate an AI walkthrough: check every citation resolves to a real construct.
     Explain(ExplainArgs),
+}
+
+/// Arguments for `swe-harness offload`.
+#[derive(Debug, Args)]
+pub struct OffloadArgs {
+    /// The offload subcommand to run.
+    #[command(subcommand)]
+    pub command: OffloadCommand,
+    /// Path to the project config file.
+    #[arg(long, global = true, default_value = "harness.config.toml")]
+    pub config: PathBuf,
+}
+
+/// Subcommands under `swe-harness offload`.
+#[derive(Debug, Subcommand)]
+pub enum OffloadCommand {
+    /// List the executors and whether each is available for text and edit tasks.
+    Status,
+    /// Hand a mechanical task to the cheapest available executor.
+    Task(OffloadTaskArgs),
+    /// Run a command with no model, wait for it, and print its exit status and a bounded log tail.
+    Exec {
+        /// Seconds to wait before killing the command; defaults to `[offload] timeout_secs`.
+        #[arg(long)]
+        timeout: Option<u64>,
+        /// The command and its arguments, run directly without a shell.
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        command: Vec<String>,
+    },
+}
+
+/// Arguments for `swe-harness offload task`.
+#[derive(Debug, Args)]
+pub struct OffloadTaskArgs {
+    /// What kind of mechanical task this is.
+    #[arg(value_enum)]
+    pub kind: TaskKind,
+    /// The exact instruction for the executor.
+    pub instruction: String,
+    /// How capable a model the task needs.
+    #[arg(long, value_enum, default_value = "low")]
+    pub level: Level,
+    /// A file whose contents are appended to the prompt (repeatable).
+    #[arg(long)]
+    pub input: Vec<PathBuf>,
+    /// Report which executor would run without running it.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+/// The kinds of task that may be offloaded; anything else stays with the orchestrating model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TaskKind {
+    /// Write text from supplied inputs: a commit message, pull request text, or a formatted report.
+    Draft,
+    /// Summarize long logs or command output.
+    Digest,
+    /// Move or rename files and update references to the moved paths.
+    Move,
+    /// Apply an exact, mechanical replacement across files.
+    Replace,
 }
 
 /// Arguments for `swe-harness explain`.

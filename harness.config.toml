@@ -282,6 +282,33 @@ extensibility = "sonnet"
 registry = "sonnet"
 # Any dimension not listed defaults to haiku.
 
+# --- Offload: cheaper tools for mechanical work ------------------------------
+# `swe-harness offload` routes work no model can get wrong away from Claude: `offload exec`
+# runs a command with no model, and `offload task <draft|digest|move|replace>` hands the task
+# to the first executor below that is installed, signed in, and succeeds. The built-in ladder,
+# cheapest first, is ollama (text only, needs a pulled model), antigravity (`agy`), then codex.
+# Antigravity edits under a session-only allowlist of file-management commands, and its model
+# for each level is picked from the live `agy models` list. Anything an executor changes faces
+# the same gate as any other edit.
+
+# [offload]
+# enabled = true
+# timeout_secs = 600          # longest an executor or `offload exec` command may run
+# max_input_bytes = 200000    # larger prompts are refused, never truncated
+# tail_lines = 40             # log lines `offload exec` prints
+#
+# Listing any executor replaces the whole built-in ladder, so restate the ones you keep.
+# `{prompt}` puts the prompt in the arguments (otherwise it is piped on stdin); `{model}` is
+# the model for the requested --level and makes the executor unavailable when none is set.
+# [[offload.executor]]
+# name  = "ollama"
+# text  = ["ollama", "run", "{model}", "--hidethinking"]
+# probe = ["ollama", "show", "{model}"]     # must exit 0: installed, signed in, model pulled
+# login = ""                                # sign-in command shown when the probe fails
+# models = []                               # command listing model ids; lets a level be a pattern
+# [offload.executor.levels]
+# low = "gemma4"                            # or, with `models` set, a pattern such as "*-low"
+
 # --- Advisory (knowledge capture) -------------------------------------------
 
 [rules.glossary_capture]

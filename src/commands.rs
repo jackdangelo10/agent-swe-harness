@@ -12,6 +12,7 @@ pub mod guard;
 pub mod hook;
 pub mod init;
 pub mod lint;
+pub mod offload;
 pub mod plan;
 pub mod registry;
 pub mod score;

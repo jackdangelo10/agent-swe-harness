@@ -64,5 +64,6 @@ under `ai_workspace/`, never in source, `docs/`, or the repo root.
 
 - **Capture what you learned in the glossary** - *advisory* - After fetching external context to understand a domain concept the user did not know, offer to record it in docs/glossary/<topic>/ as a short entry: what it is, why it mattered here, and the non-obvious part.
 - **Keep constants at the right scope** - *advisory* - Put constants that represent project-level choices in project configuration. Keep module-specific information and behavior constants with the module that owns them; do not expose implementation details as configuration unless users need to choose them.
+- **Offload mechanical work to cheaper tools** - *advisory* - Route work no model can get wrong through `swe-harness offload` instead of doing it yourself: `offload exec -- <command>` to run and wait on tests or builds, `offload task draft` for commit, pull request, or report text from supplied inputs, `offload task digest` to summarize long logs, `offload task move` for file moves and renames, and `offload task replace` for exact replacements. Keep design, debugging, and real coding on the main model, run git commands directly, and do the task yourself when the command reports it was not offloaded.
 
 <!-- generated for Claude Code -->

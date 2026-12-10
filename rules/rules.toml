@@ -286,3 +286,12 @@ surface = "edit"
 languages = ["*"]
 statement = "Put constants that represent project-level choices in project configuration. Keep module-specific information and behavior constants with the module that owns them; do not expose implementation details as configuration unless users need to choose them."
 rationale = "Configuration should expose choices the project needs to tune, while implementation details should remain local and easy to change with the code that uses them. This is guidance, not a gate."
+
+[[rule]]
+id = "offload_mechanical"
+title = "Offload mechanical work to cheaper tools"
+tier = "advisory"
+surface = "plan"
+languages = ["*"]
+statement = "Route work no model can get wrong through `swe-harness offload` instead of doing it yourself: `offload exec -- <command>` to run and wait on tests or builds, `offload task draft` for commit, pull request, or report text from supplied inputs, `offload task digest` to summarize long logs, `offload task move` for file moves and renames, and `offload task replace` for exact replacements. Keep design, debugging, and real coding on the main model, run git commands directly, and do the task yourself when the command reports it was not offloaded."
+rationale = "Mechanical work spends the scarcest usage on tasks a cheaper tool or no model at all completes equally well. The router falls back cleanly and its output faces the same gate, so offloading costs nothing in quality. This is guidance, not a gate."

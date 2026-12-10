@@ -42,6 +42,7 @@ fn main() -> ExitCode {
         },
         Command::Hook(args) => commands::hook::run(&args),
         Command::Verify(args) => commands::verify::run(&args),
+        Command::Offload(args) => commands::offload::run(&args),
         Command::Baseline(args) => commands::baseline::run(&args),
         Command::Graph(args) => semantic::run(&args),
         Command::Explain(args) => semantic::explain::run(&args),

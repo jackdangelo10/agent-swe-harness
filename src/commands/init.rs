@@ -1,8 +1,12 @@
 //! The init command: scaffold the harness into a target repository.
 //!
 //! Writes the config, canonical rule set, workspace conventions, reviewer, and generated
-//! agent docs into a directory, without clobbering anything already there. The templates
-//! are embedded in the binary, so init needs no files from the harness source tree.
+//! agent docs into a directory. A re-run upgrades a repo installed by an earlier version: a
+//! template still identical to a version the harness shipped is replaced, one the project edited
+//! is kept, and generated docs are recompiled from the repo's own rules and config. The
+//! templates are embedded in the binary, so init needs no files from the harness source tree.
+
+mod pristine;
 
 use std::path::Path;
 
@@ -12,6 +16,11 @@ use crate::cli::InitArgs;
 use crate::commands::claude_settings;
 use crate::config::HarnessConfig;
 use crate::rules::{compile, RuleSet};
+
+/// Where the canonical rule set lives in a scaffolded repo.
+const RULES_PATH: &str = "rules/rules.toml";
+/// Where the project config lives in a scaffolded repo.
+const CONFIG_PATH: &str = "harness.config.toml";
 
 /// The canonical rule set, embedded at build time.
 const RULES: &str = include_str!("../../rules/rules.toml");
@@ -40,8 +49,8 @@ pub(crate) const GITIGNORE_ENTRIES: &[&str] =
 
 /// The static templates init writes: (repo-relative path, embedded content).
 const TEMPLATES: &[(&str, &str)] = &[
-    ("harness.config.toml", CONFIG),
-    ("rules/rules.toml", RULES),
+    (CONFIG_PATH, CONFIG),
+    (RULES_PATH, RULES),
     ("rules/verify_dimensions.toml", VERIFY_DIMENSIONS),
     ("ai_workspace/README.md", WORKSPACE_README),
     ("ai_workspace/adr/0000-template.md", ADR_TEMPLATE),
@@ -82,27 +91,9 @@ schema = 1
 /// Scaffold the harness into the target directory.
 pub fn run(args: &InitArgs) -> Result<bool> {
     let base = &args.dir;
-    // Write every static template, skipping anything already present.
+    // Write each template, upgrading an untouched older copy and keeping a customized one.
     for (relative, content) in TEMPLATES {
-        // Upgrade only byte-identical templates from the preceding release.
-        let legacy = match *relative {
-            ".claude/skills/swe-verify/SKILL.md" => Some(17793919930880408620_u64),
-            ".claude/agents/harness-reviewer.md" => Some(4391643751262775160_u64),
-            "harness.config.toml" => Some(6798293367085532492_u64),
-            _ => None,
-        };
-        if let Some(expected) = legacy {
-            let path = base.join(relative);
-            if path.is_file() {
-                let old = std::fs::read(&path)?;
-                let fingerprint = old.iter().fold(0xcbf29ce484222325_u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3));
-                if fingerprint == expected {
-                    std::fs::write(path, content)?;
-                    continue;
-                }
-            }
-        }
-        write_if_absent(base, relative, content)?;
+        install_template(base, relative, content)?;
     }
 
     // Install the hooks, falling back to the local overlay if settings.json already exists.
@@ -117,12 +108,8 @@ pub fn run(args: &InitArgs) -> Result<bool> {
     // Gitignore the transient, per-working-tree state (keeping the durable workspace).
     ensure_gitignore(base, GITIGNORE_ENTRIES)?;
 
-    // Generate the agent docs from the just-written rule set and default config.
-    let ruleset: RuleSet = toml::from_str(RULES).context("parsing embedded rules")?;
-    let config = HarnessConfig::default();
-    for (name, content) in compile::documents(&ruleset, &config) {
-        write_if_absent(base, name, &content)?;
-    }
+    // Regenerate the agent docs from the repo's own rules and config.
+    generate_docs(base)?;
 
     // Point the user at the next steps.
     println!();
@@ -135,6 +122,114 @@ pub fn run(args: &InitArgs) -> Result<bool> {
     println!("    'swe-harness baseline update' to grandfather existing code (so generated files");
     println!("    are not frozen in before you have configured what to scan)");
     Ok(true)
+}
+
+/// What `init` does with one template, given what is already on disk.
+#[derive(Debug, PartialEq, Eq)]
+enum TemplateAction {
+    /// Nothing is there (or it is project data): write only if absent.
+    WriteIfAbsent,
+    /// The file already matches the current template.
+    Current,
+    /// The file is an untouched copy of an older shipped version: replace it.
+    Upgrade,
+    /// The project edited the file: leave it alone.
+    Keep,
+}
+
+/// Decide the action for a template from the existing bytes and whether they are a shipped version.
+fn template_action(tracked: bool, existing: Option<&[u8]>, content: &str, shipped: impl Fn(&[u8]) -> bool) -> TemplateAction {
+    match existing {
+        Some(bytes) if tracked => {
+            if pristine::fingerprint(bytes) == pristine::fingerprint(content.as_bytes()) {
+                TemplateAction::Current
+            } else if shipped(bytes) {
+                TemplateAction::Upgrade
+            } else {
+                TemplateAction::Keep
+            }
+        }
+        _ => TemplateAction::WriteIfAbsent,
+    }
+}
+
+/// Install one template: write it when absent, replace an untouched copy of an older shipped
+/// version, and keep anything the project has edited.
+fn install_template(base: &Path, relative: &str, content: &str) -> Result<()> {
+    let path = base.join(relative);
+    let existing = match std::fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    };
+    let shipped = |bytes: &[u8]| pristine::is_shipped_version(relative, bytes);
+    match template_action(pristine::is_tracked(relative), existing.as_deref(), content, shipped) {
+        TemplateAction::WriteIfAbsent => write_if_absent(base, relative, content)?,
+        TemplateAction::Current => println!("  skip   {relative} (current)"),
+        TemplateAction::Upgrade => {
+            std::fs::write(&path, content).with_context(|| format!("writing {}", path.display()))?;
+            println!("  upgrade {relative}");
+        }
+        TemplateAction::Keep if relative == RULES_PATH => {
+            println!("  keep   {relative} (customized){}", missing_rules_note(existing.as_deref().unwrap_or_default()))
+        }
+        TemplateAction::Keep => println!("  keep   {relative} (customized; the newer default was not applied)"),
+    }
+    Ok(())
+}
+
+/// Name the default rules a customized rule set lacks, so the project can adopt them by hand.
+fn missing_rules_note(existing: &[u8]) -> String {
+    let current: Option<RuleSet> = toml::from_str(RULES).ok();
+    let theirs: Option<RuleSet> = std::str::from_utf8(existing).ok().and_then(|text| toml::from_str(text).ok());
+    let (Some(current), Some(theirs)) = (current, theirs) else {
+        return "; it could not be compared with the current defaults".to_string();
+    };
+    let missing: Vec<&str> = current
+        .rules
+        .iter()
+        .filter(|rule| !theirs.rules.iter().any(|own| own.id == rule.id))
+        .map(|rule| rule.id.as_str())
+        .collect();
+    if missing.is_empty() {
+        String::new()
+    } else {
+        format!("; default rules it lacks: {}", missing.join(", "))
+    }
+}
+
+/// Generate CLAUDE.md and AGENTS.md from the repo's rule set and config.
+///
+/// A doc that is absent or carries the generated marker is written; a hand-written one is kept.
+/// A rule set or config that does not parse leaves the docs alone and says so, since a broken
+/// project file must not abort the rest of the install.
+fn generate_docs(base: &Path) -> Result<()> {
+    let loaded = RuleSet::load(&base.join(RULES_PATH)).and_then(|rules| Ok((rules, HarnessConfig::load(&base.join(CONFIG_PATH))?)));
+    let (ruleset, config) = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            println!("  skip   CLAUDE.md, AGENTS.md ({error:#}); fix it and run 'swe-harness rules compile'");
+            return Ok(());
+        }
+    };
+    for (name, content) in compile::documents(&ruleset, &config) {
+        let path = base.join(name);
+        let existing = match std::fs::read_to_string(&path) {
+            Ok(text) => Some(text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        };
+        match existing {
+            None => write_if_absent(base, name, &content)?,
+            Some(text) if text == content => println!("  skip   {name} (current)"),
+            Some(text) if compile::is_generated(&text) => {
+                std::fs::write(&path, &content).with_context(|| format!("writing {}", path.display()))?;
+                println!("  update {name} (regenerated from {RULES_PATH})");
+            }
+            Some(_) => println!("  keep   {name} (hand-written; move custom rules into a [docs] append file, then run 'swe-harness rules compile')"),
+        }
+    }
+    Ok(())
 }
 
 /// Install the Claude Code hook settings without clobbering an existing configuration.
@@ -159,7 +254,7 @@ fn install_hook_settings(base: &Path) -> Result<()> {
         Ok((merged, stats)) => {
             std::fs::write(&path, merged).with_context(|| format!("writing {}", path.display()))?;
             println!(
-                "  merge  .claude/settings.json (+{} hook(s), {} matcher(s) reconciled, existing settings kept)",
+                "  merge  .claude/settings.json (+{} hook(s), {} hook entry/entries updated, existing settings kept)",
                 stats.added, stats.healed
             );
         }
@@ -206,6 +301,47 @@ fn ensure_gitignore(base: &Path, entries: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_action_upgrades_only_untouched_shipped_copies() {
+        let old_shipped = |bytes: &[u8]| bytes == b"old default";
+        assert_eq!(template_action(true, None, "new", old_shipped), TemplateAction::WriteIfAbsent);
+        assert_eq!(template_action(true, Some(b"new\r\n"), "new\n", old_shipped), TemplateAction::Current);
+        assert_eq!(template_action(true, Some(b"old default"), "new", old_shipped), TemplateAction::Upgrade);
+        assert_eq!(template_action(true, Some(b"my edits"), "new", old_shipped), TemplateAction::Keep);
+        // Project data is never replaced, whatever it contains.
+        assert_eq!(template_action(false, Some(b"old default"), "new", old_shipped), TemplateAction::WriteIfAbsent);
+    }
+
+    #[test]
+    fn rerunning_init_keeps_customized_files_and_regenerates_only_generated_docs() {
+        let dir = temp_dir("upgrade");
+        run(&InitArgs { dir: dir.clone() }).expect("first init");
+        // Customize the config, hand-write one doc, and stale the other generated doc.
+        let config = std::fs::read_to_string(dir.join(CONFIG_PATH)).expect("read config") + "\n# project edit\n";
+        std::fs::write(dir.join(CONFIG_PATH), &config).expect("edit config");
+        std::fs::write(dir.join("AGENTS.md"), "# hand-written\n").expect("hand-write doc");
+        let generated = std::fs::read_to_string(dir.join("CLAUDE.md")).expect("read doc");
+        std::fs::write(dir.join("CLAUDE.md"), format!("{generated}\nstale tail\n")).expect("stale doc");
+        run(&InitArgs { dir: dir.clone() }).expect("second init");
+        assert_eq!(std::fs::read_to_string(dir.join(CONFIG_PATH)).expect("read config"), config);
+        assert_eq!(std::fs::read_to_string(dir.join("AGENTS.md")).expect("read doc"), "# hand-written\n");
+        assert_eq!(std::fs::read_to_string(dir.join("CLAUDE.md")).expect("read doc"), generated);
+        // A [docs] append file is found relative to the target repo, not the caller's directory.
+        std::fs::write(dir.join("facts.md"), "## Project facts\nunique-fact-marker\n").expect("write facts");
+        std::fs::write(dir.join(CONFIG_PATH), format!("{config}\n[docs]\nappend = [\"facts.md\"]\n")).expect("append config");
+        run(&InitArgs { dir: dir.clone() }).expect("third init");
+        assert!(std::fs::read_to_string(dir.join("CLAUDE.md")).expect("read doc").contains("unique-fact-marker"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_rules_note_names_absent_defaults() {
+        assert_eq!(missing_rules_note(RULES.as_bytes()), "");
+        let note = missing_rules_note(b"[[rule]]\nid = \"only\"\ntitle = \"t\"\ntier = \"flag\"\nsurface = \"edit\"\nlanguages = [\"*\"]\nstatement = \"s\"\nrationale = \"r\"\n");
+        assert!(note.contains("offload_mechanical"), "{note}");
+        assert!(missing_rules_note(b"not [toml").contains("could not be compared"));
+    }
 
     /// A unique, freshly created temp directory for a test.
     fn temp_dir(tag: &str) -> std::path::PathBuf {

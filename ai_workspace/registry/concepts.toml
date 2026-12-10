@@ -216,3 +216,33 @@ kind = "process"
 location = "src/commands/efficiency/"
 purpose = "Installs and upgrades the efficiency plugin and missing native defaults through init while preserving customized assets and reporting client compatibility."
 invariants = ["only unchanged managed files are upgraded", "existing settings values are preserved", "only unchanged installer-owned defaults are removed on uninstall", "installed does not imply loaded", "state lives under ai_workspace/efficiency"]
+
+# Offloading mechanical work to external executors (ADR 0012).
+
+[[concept]]
+name = "OffloadRouter"
+kind = "process"
+location = "src/commands/offload/"
+purpose = "`swe-harness offload`: runs a command with no model (`exec`), or hands a mechanical task to the cheapest available external executor (`task`), falling back up the ladder and finally to the orchestrating model. Distinct from EfficiencyPolicy, which routes between Claude models inside Claude Code."
+invariants = ["the caller classifies the task; the router only executes", "success needs acceptable output, never the exit status alone", "an edit executor that moves a git ref is a hard error", "a failed executor that changed the tree ends the walk", "text tasks run in a Sandbox and cannot reach the repository", "executor changes face the same VerificationGate as any edit"]
+
+[[concept]]
+name = "OffloadConfig"
+kind = "config"
+location = "src/config/offload.rs"
+purpose = "The [offload] block: limits and the ordered Executor list (command templates for text and edit tasks, an availability probe with a sign-in hint, a model per Level, and an optional model-listing command that lets a level be a pattern)."
+invariants = ["every field has a default so the block may be omitted", "executors are tried in listed order, cheapest first", "listing any executor replaces the built-in ladder"]
+
+[[concept]]
+name = "RepoState"
+kind = "type"
+location = "src/commands/offload/repo_state.rs"
+purpose = "A snapshot of a repository's refs and working-tree content, compared before and after an edit executor runs."
+invariants = ["ref movement and tree change are reported separately", "untracked file content is part of the tree digest"]
+
+[[concept]]
+name = "ShippedTemplateHistory"
+kind = "mechanism"
+location = "src/commands/init/pristine.rs"
+purpose = "Fingerprints of every template version the harness has shipped, so init can upgrade an untouched older copy and keep a file the project edited."
+invariants = ["an entry is never removed or replaced", "a test fails until a changed template's fingerprint is appended", "line endings do not affect a fingerprint", "project data (the registry seed) is untracked and only written when absent"]

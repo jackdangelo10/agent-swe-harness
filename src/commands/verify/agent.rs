@@ -21,6 +21,9 @@ use super::PrincipleVerdict;
 /// top level, hence the `verdicts` wrapper.
 const VERDICT_SCHEMA: &str = r#"{"type":"object","properties":{"verdicts":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"verdict":{"type":"string","enum":["pass","fail","blocked"]},"evidence":{"type":"string"}},"required":["id","verdict","evidence"]}}},"required":["verdicts"]}"#;
 
+/// Numbers the sandboxes created by this process so each gets its own directory.
+static SANDBOX_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// An isolated, empty working directory for the spawned agents, removed on drop.
 ///
 /// Running each agent here, rather than in the repo, is what keeps a verification agent from
@@ -33,7 +36,9 @@ pub struct Sandbox {
 impl Sandbox {
     /// Create a fresh, empty sandbox directory under the system temp dir.
     pub fn create() -> Result<Self> {
-        let dir = std::env::temp_dir().join(format!("swe-harness-verify-{}", std::process::id()));
+        // The counter keeps two sandboxes alive in one process (offload beside verify) apart.
+        let serial = SANDBOX_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("swe-harness-sandbox-{}-{serial}", std::process::id()));
         // Start from a clean directory even if a prior run left one behind.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).with_context(|| format!("creating sandbox {}", dir.display()))?;

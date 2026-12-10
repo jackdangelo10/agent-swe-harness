@@ -12,9 +12,11 @@ use serde::Deserialize;
 
 use crate::rules::Tier;
 
+mod offload;
 pub(crate) mod policy;
 mod verify;
 
+pub use offload::{Executor, Level, OffloadConfig, MODEL_SLOT, PROMPT_SLOT};
 pub use policy::{SecretsConfig, TestsConfig};
 pub use verify::VerifyConfig;
 
@@ -59,6 +61,9 @@ pub struct HarnessConfig {
     /// Verification-swarm settings: how `verify run` sizes the fan-out and picks per-dimension models.
     #[serde(default)]
     pub verify: VerifyConfig,
+    /// Offload settings: the external executors mechanical work may be routed to.
+    #[serde(default)]
+    pub offload: OffloadConfig,
     /// The directory the config was found in; relative paths (like the baseline) resolve here.
     /// Set during `load` to the git worktree root when the config is anchored there; empty = cwd.
     #[serde(skip)]
